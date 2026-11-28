@@ -230,7 +230,7 @@ class LegWorld
         {
             this.Enrolled = true
             const level = this.ConnectedLevel === '' ? 'enrolled' : this.ConnectedLevel
-            this.ShowConsole(['Connected as hive ' + Hive + ' at level ' + level + '.'])
+            this.ShowConsole(['This hive is connected to Pragmatic as hive ' + Hive + ' (' + level + ').'])
         })
         const approvals = (): void =>
         {

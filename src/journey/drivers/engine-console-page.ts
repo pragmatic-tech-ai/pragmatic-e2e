@@ -24,7 +24,7 @@ export class EngineConsolePage
     public static readonly AddressSuffix = ' (your own domain)'
     public static readonly ChangesButton = 'Changes from Pragmatic'
     public static readonly ApprovalsTitle = 'Approvals'
-    public static readonly ConnectedPattern = /^Connected as hive (hv[a-z2-7]{10}) at level (enrolled|delegated)\.$/
+    public static readonly ConnectedPattern = /connected to Pragmatic as hive (hv[a-z2-7]{10}) \((enrolled|delegated)\)/
     public static readonly BadgePattern = /^\d+ changes? to approve$/
     public static readonly ApproveButton = 'Approve'
     public static readonly ApprovePattern = /^Approve$/
