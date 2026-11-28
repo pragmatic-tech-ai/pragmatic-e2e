@@ -101,7 +101,7 @@ export class JourneyLegs
             new TenantLeg(new CabinetTenantsPage(session, cabinet, inputs.Waiter), inputs.Evidence),
             hive,
             ...domain,
-            new StaffSignInLeg(inputs.Browser, engine, inputs.Trust, inputs.Identity, inputs.Waiter, inputs.Evidence, hiveDependency),
+            new StaffSignInLeg(inputs.Browser, engine, inputs.Trust, inputs.Waiter, inputs.Evidence, hiveDependency),
             ...later,
         ]
     }

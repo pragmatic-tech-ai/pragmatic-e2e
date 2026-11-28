@@ -71,21 +71,30 @@ describe('DeployGraphsLeg', () =>
         w.Evidence.Folder.Dispose()
     })
 
-    it('passes when the environment lists a graph', async () =>
+    it('passes when journey-graph lists packageCount above zero', async () =>
     {
         const w = new GraphsWorld()
-        w.Browser.Console.RequestJsonResponses.set(GraphsPath, { graphs: [{ name: 'g' }] })
+        w.Browser.Console.RequestJsonResponses.set(GraphsPath, [{ name: 'journey-graph', description: '', packageCount: 2 }])
         await w.Leg().Run(w.Context)
         assert.equal(w.Context.Get(JourneyKeys.GraphsState), JourneyState.GraphsListed)
         assert.ok(w.Browser.Console.RequestJsonCalls.some(c => c.Method === 'GET' && c.Path === '/tenant-api/environments/journey/graphs'))
         w.Evidence.Folder.Dispose()
     })
 
-    it('fails when the list is empty', async () =>
+    it('fails when the graph is absent', async () =>
     {
         const w = new GraphsWorld()
-        w.Browser.Console.RequestJsonResponses.set(GraphsPath, [])
-        await assert.rejects(() => w.Leg().Run(w.Context), /no deployed graph/)
+        w.Browser.Console.RequestJsonResponses.set(GraphsPath, [{ name: 'other', packageCount: 5 }])
+        await assert.rejects(() => w.Leg().Run(w.Context), /no contributed packages/)
+        assert.equal(w.Context.Get(JourneyKeys.GraphsState), undefined)
+        w.Evidence.Folder.Dispose()
+    })
+
+    it('fails when the graph has packageCount 0', async () =>
+    {
+        const w = new GraphsWorld()
+        w.Browser.Console.RequestJsonResponses.set(GraphsPath, [{ name: 'journey-graph', packageCount: 0 }])
+        await assert.rejects(() => w.Leg().Run(w.Context), /no contributed packages/)
         assert.equal(w.Context.Get(JourneyKeys.GraphsState), undefined)
         w.Evidence.Folder.Dispose()
     })

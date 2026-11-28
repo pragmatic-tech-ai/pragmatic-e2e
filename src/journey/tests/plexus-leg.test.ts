@@ -99,7 +99,7 @@ describe('PlexusLeg', () =>
         w.Dispose()
     })
 
-    it('spawns the Plexus journey spec as the staff account at the environment realm with the canonical E2E inputs', async () =>
+    it('spawns the Plexus journey spec as the Owner at the tenant realm with the canonical E2E inputs', async () =>
     {
         const w = new PlexusWorld()
         await w.Leg().Run(w.Context)

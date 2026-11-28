@@ -85,4 +85,64 @@ describe('TenantConsoleApi', () =>
         w.Page.RequestJsonResponses.set(path, { other: 1 })
         assert.deepEqual(await w.Api.ListGraphs(w.Page, Env), [])
     })
+
+    it('CreateEnvironment posts the name as a development dev-blank environment to the collection', async () =>
+    {
+        const w = new ApiWorld()
+        await w.Api.CreateEnvironment(w.Page, Env)
+        assert.deepEqual(w.Page.RequestJsonCalls, [{ Method: 'POST', Path: '/tenant-api/environments', Body: { name: Env, template: 'dev-blank', type: 'development' } }])
+    })
+
+    it('EnvironmentRunning is true only when the listed environment has status running', async () =>
+    {
+        const w = new ApiWorld()
+        const path = 'GET /tenant-api/environments'
+        assert.equal(await w.Api.EnvironmentRunning(w.Page, Env), false)
+        w.Page.RequestJsonResponses.set(path, { other: 1 })
+        assert.equal(await w.Api.EnvironmentRunning(w.Page, Env), false)
+        w.Page.RequestJsonResponses.set(path, [{ name: Env, type: 'development', status: 'provisioning' }])
+        assert.equal(await w.Api.EnvironmentRunning(w.Page, Env), false)
+        w.Page.RequestJsonResponses.set(path, [{ name: 'other', type: 'development', status: 'running' }])
+        assert.equal(await w.Api.EnvironmentRunning(w.Page, Env), false)
+        w.Page.RequestJsonResponses.set(path, [{ name: Env, type: 'development', status: 'running' }])
+        assert.equal(await w.Api.EnvironmentRunning(w.Page, Env), true)
+    })
+
+    it('EnvironmentExists is true when an environment of that name is listed in any status', async () =>
+    {
+        const w = new ApiWorld()
+        const path = 'GET /tenant-api/environments'
+        assert.equal(await w.Api.EnvironmentExists(w.Page, Env), false)
+        w.Page.RequestJsonResponses.set(path, [{ name: Env, type: 'development', status: 'provisioning' }])
+        assert.equal(await w.Api.EnvironmentExists(w.Page, Env), true)
+    })
+
+    it('CreateGraph posts the graph name to the environment graphs collection', async () =>
+    {
+        const w = new ApiWorld()
+        await w.Api.CreateGraph(w.Page, Env, 'journey-graph')
+        assert.deepEqual(w.Page.RequestJsonCalls, [{ Method: 'POST', Path: '/tenant-api/environments/journey/graphs', Body: { name: 'journey-graph' } }])
+    })
+
+    it('GraphPackageCount returns the listed graph's packageCount, 0 when absent or not numeric', async () =>
+    {
+        const w = new ApiWorld()
+        const path = 'GET /tenant-api/environments/journey/graphs'
+        assert.equal(await w.Api.GraphPackageCount(w.Page, Env, 'journey-graph'), 0)
+        w.Page.RequestJsonResponses.set(path, [{ name: 'other', packageCount: 9 }])
+        assert.equal(await w.Api.GraphPackageCount(w.Page, Env, 'journey-graph'), 0)
+        w.Page.RequestJsonResponses.set(path, [{ name: 'journey-graph' }])
+        assert.equal(await w.Api.GraphPackageCount(w.Page, Env, 'journey-graph'), 0)
+        w.Page.RequestJsonResponses.set(path, { graphs: [{ name: 'journey-graph', packageCount: 3 }] })
+        assert.equal(await w.Api.GraphPackageCount(w.Page, Env, 'journey-graph'), 3)
+    })
+
+    it('GraphExists reflects whether the graph is listed', async () =>
+    {
+        const w = new ApiWorld()
+        const path = 'GET /tenant-api/environments/journey/graphs'
+        assert.equal(await w.Api.GraphExists(w.Page, Env, 'journey-graph'), false)
+        w.Page.RequestJsonResponses.set(path, [{ name: 'journey-graph', packageCount: 0 }])
+        assert.equal(await w.Api.GraphExists(w.Page, Env, 'journey-graph'), true)
+    })
 })

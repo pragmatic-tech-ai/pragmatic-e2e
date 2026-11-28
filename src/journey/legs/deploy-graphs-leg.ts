@@ -14,8 +14,8 @@ import { StaffSignInLeg } from './staff-sign-in-leg.js'
 
 /**
  * Leg 9: deploy graphs (C5.1 (b)). An independent confirmation of the Plexus leg: the Owner, signed in to the engine
- * console, asks the tenant-api whether the environment `journey` lists a deployed graph. A non-empty list passes; an
- * empty one (Plexus deployed nothing) or a failed request fails. Nothing is created, so Clean has nothing to undo.
+ * console, asks the tenant-api whether the graph `journey-graph` in the environment `journey` lists packageCount above zero (the
+ * packages Plexus contributed landed). A zero or absent graph, or a failed request, fails. Nothing is created, so Clean has nothing to undo.
  */
 export class DeployGraphsLeg implements IJourneyLeg
 {
@@ -24,9 +24,11 @@ export class DeployGraphsLeg implements IJourneyLeg
     /** The Owner sign-in (2 min) plus the request. */
     public readonly DeadlineMs = 5 * 60_000
     private static readonly OwnerSignedIn = 'the Owner signed in to the engine console'
-    private static readonly NoGraphs = 'the environment lists no deployed graph: '
-    private static readonly GraphsListed = 'the tenant-api lists deployed graphs in the environment: '
-    private static readonly CountSeparator = ' graph(s) in '
+    private static readonly GraphName = 'journey-graph'
+    private static readonly NoPackages = 'the graph lists no contributed packages (absent or packageCount 0) in the environment: '
+    private static readonly PackagesListed = 'the tenant-api lists contributed packages in the graph: '
+    private static readonly CountPrefix = ': '
+    private static readonly CountSeparator = ' package(s) in '
     private static readonly NothingToClean = 'nothing to undo: the leg created nothing'
     private static readonly DiagnosticUrl = 'console step failed; landing url: '
     private static readonly DiagnosticBody = 'console step failed; landing body text: '
@@ -53,13 +55,13 @@ export class DeployGraphsLeg implements IJourneyLeg
         const engine = session.Engine()
         await this.OnConsole(owner, () => engine.SignIn(owner, () => this.clusters.For(context).Owner()))
         this.evidence.Step(this.Name, L.OwnerSignedIn)
-        const graphs = await this.OnConsole(owner, () => this.api.ListGraphs(owner, environment))
-        if (graphs.length === 0)
+        const count = await this.OnConsole(owner, () => this.api.GraphPackageCount(owner, environment, L.GraphName))
+        if (count <= 0)
         {
-            throw new WaitAbortError(L.NoGraphs + environment)
+            throw new WaitAbortError(L.NoPackages + environment)
         }
         context.Set(JourneyKeys.GraphsState, JourneyState.GraphsListed)
-        this.evidence.Step(this.Name, L.GraphsListed + graphs.length + L.CountSeparator + environment)
+        this.evidence.Step(this.Name, L.PackagesListed + L.GraphName + L.CountPrefix + count + L.CountSeparator + environment)
     }
 
     public async Clean(_context: JourneyContext): Promise<void>

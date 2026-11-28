@@ -1,7 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { EngineConsolePage } from '../drivers/engine-console-page.js'
-import { TenantConsolePage } from '../drivers/tenant-console-page.js'
 import { JourneyContext } from '../journey-context.js'
 import { JourneyDependency } from '../journey-dependency.js'
 import { JourneyPath } from '../journey-path.js'
@@ -10,11 +9,10 @@ import { StaffSignInLeg } from '../legs/staff-sign-in-leg.js'
 import type { IConsoleTrust } from '../live/console-trust.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { FixedEngineClusterSource, type IEngineClusterSource } from '../live/engine-secrets.js'
-import { HostAliases, HostedClusters, HostedEngineClusterSource } from '../live/hosted-cluster.js'
 import { JourneyIdentity } from '../live/journey-identity.js'
 import { ProcessResult, type IProcessRunner } from '../live/process-runner.js'
 import { Waiter } from '../waiter.js'
-import { FakeBrowser, FakeClock, FakeStarter, TempFolder, TestEvidence } from './journey-fakes.js'
+import { FakeBrowser, FakeClock, TestEvidence } from './journey-fakes.js'
 
 /** A clock whose sleeping is the environment provisioning: it calls `OnSleep` once per sleep. */
 class ProvisioningClock extends FakeClock
@@ -38,8 +36,9 @@ const OwnerEmail = 'owner@localtest.me'
 const OwnerPassword = 'Initial-Owner-Password-0123456789'
 const StaffEmail = 'staff@' + RunId + '.journey.pragmatic-lab.com'
 const Seed = 's'.repeat(40)
-const Principal = 'staff-' + RunId
-const AdminBase = '/tenant-api/environments/' + Environment + '/admin'
+const Collection = '/tenant-api/environments'
+const GraphsRoute = '/tenant-api/environments/journey/graphs'
+const GraphName = 'journey-graph'
 
 /** kubectl, standing in: the engine's Owner Secret and development CA. */
 class FakeKubectl implements IProcessRunner
@@ -70,34 +69,29 @@ class FakeTrust implements IConsoleTrust
     }
 }
 
-/** The engine console behind two pages: the Owner's and the staff user's fresh context. */
+/** The engine console behind the Owner's page: its sign-in and the tenant-api's environment collection. */
 class StaffWorld
 {
     public readonly Browser = new FakeBrowser()
     public readonly Owner = this.Browser.Console
-    public readonly Staff = this.Browser.Fresh
     public readonly Evidence = new TestEvidence()
     public readonly Clock = new ProvisioningClock()
     public readonly Waiter = new Waiter(this.Clock, 1000)
-    public readonly Identity = new JourneyIdentity(JourneyPath.Enrolled, 'pragmatic-lab.com', Seed)
     public readonly Cluster = new CustomerCluster(new FakeKubectl(), 'pragmatic-customer')
     public readonly Trust = new FakeTrust()
     public Source: IEngineClusterSource = new FixedEngineClusterSource(this.Cluster)
     public readonly Context: JourneyContext
-    public readonly ExpectedPassword = this.Identity.StaffPassword(StaffEmail)
-    public Created = false
-    public Granted = false
-    public Disabled = false
-    public Creates = 0
-    public Disables = 0
-    public GrantPosts = 0
-    /** The environment `journey` is listed on the Environments page. */
+    /** The environment `journey` is listed by the tenant-api. */
     public EnvListed = false
-    /** It reports Running and Healthy. */
+    /** It reports status running. */
     public EnvReady = false
     public EnvCreates = 0
-    public EnvDialogOpen = false
-    /** How many page looks the environment takes to become ready after its creation. */
+    public CreateBody: unknown = undefined
+    /** The graph `journey-graph` is listed by the tenant-api. */
+    public GraphListed = false
+    public GraphCreates = 0
+    public GraphBody: unknown = undefined
+    /** How many clock sleeps the environment takes to become running after its creation. */
     public ProvisionSleeps = 3
     public Provisioned = -1
 
@@ -109,103 +103,48 @@ class StaffWorld
         this.Context.Set(JourneyKeys.IdpHost, IdpHost)
         this.Clock.OnSleep = () => this.Provision()
         this.WireOwner()
-        this.WireStaff()
     }
 
     public Leg(): StaffSignInLeg
     {
         const dependency = this.Path === JourneyPath.Hosted ? JourneyDependency.HostedPlacement : JourneyDependency.CustomerCluster
-        return new StaffSignInLeg(this.Browser, this.Source, this.Trust, this.Identity, this.Waiter, this.Evidence.Evidence, dependency)
+        return new StaffSignInLeg(this.Browser, this.Source, this.Trust, this.Waiter, this.Evidence.Evidence, dependency)
     }
 
     private WireOwner(): void
     {
-        const T = TenantConsolePage
         const E = EngineConsolePage
         this.Owner.OnGoto.set(ConsoleUrl, () => this.Owner.Show(ConsoleUrl, [E.SignInButton, E.PasswordLabel], [[E.EmailSelector, 1], [E.PasswordSelector, 1]]))
-        this.Owner.OnClick.set(E.SignInButton, () => this.Owner.Show(ConsoleUrl, [E.OverviewConnection, T.NavLabel, T.EnvironmentsNav]))
-        this.Owner.OnClick.set(T.EnvironmentsNav, () => this.ShowEnvironments())
-        this.Owner.OnClick.set(T.CreateEnvironmentLabel, () => this.CreateEnvironmentClicked())
-        this.Owner.RequestJson = (method, path, body) => this.AdminApi(method, path, body)
+        this.Owner.OnClick.set(E.SignInButton, () => this.Owner.Show(ConsoleUrl, [E.OverviewConnection]))
+        this.Owner.RequestJson = (method, path, body) => this.TenantApi(method, path, body)
     }
 
-    /** The console's tenant-api behind the Owner's page: the admin snapshot, and the create, grant and disable routes. */
-    private async AdminApi(method: string, path: string, body?: unknown): Promise<unknown>
+    /** The tenant-api behind the Owner's page: the environment collection's list and create. */
+    private async TenantApi(method: string, path: string, body?: unknown): Promise<unknown>
     {
         this.Owner.RequestJsonCalls.push({ Method: method, Path: path, Body: body })
-        if (method === 'GET' && path === AdminBase + '/snapshot')
+        if (method === 'GET' && path === Collection)
         {
-            return {
-                accounts: this.Created ? [{ principalId: Principal, email: StaffEmail, disabled: this.Disabled }] : [],
-                grants: this.Granted ? [{ subject: Principal, role: 'Admin', resourceKind: 'environment', resourcePath: [Environment] }] : [],
-            }
+            return this.EnvListed ? [{ name: Environment, type: 'development', status: this.EnvReady ? 'running' : 'provisioning' }] : []
         }
-        if (method === 'POST' && path === AdminBase + '/accounts')
+        if (method === 'POST' && path === Collection)
         {
-            this.Creates++
-            this.Created = true
+            this.EnvCreates++
+            this.CreateBody = body
+            this.EnvListed = true
+            this.Provisioned = 0
         }
-        else if (method === 'POST' && path === AdminBase + '/grants')
+        if (method === 'GET' && path === GraphsRoute)
         {
-            this.GrantPosts++
-            this.Granted = true
+            return this.GraphListed ? [{ name: GraphName, description: '', packageCount: 0 }] : []
         }
-        else if (method === 'DELETE' && path === AdminBase + '/accounts/' + Principal)
+        if (method === 'POST' && path === GraphsRoute)
         {
-            this.Disables++
-            this.Disabled = true
+            this.GraphCreates++
+            this.GraphBody = body
+            this.GraphListed = true
         }
         return null
-    }
-
-    private WireStaff(): void
-    {
-        const E = EngineConsolePage
-        this.Staff.OnGoto.set(ConsoleUrl, () => this.Staff.Show(ConsoleUrl, [E.SignInButton, E.PasswordLabel], [[E.EmailSelector, 1], [E.PasswordSelector, 1]]))
-        this.Staff.OnClick.set(E.SignInButton, () =>
-        {
-            const filledEmail = this.Staff.Calls.includes('fill ' + E.EmailSelector + '#0 ' + StaffEmail)
-            const filledPassword = this.Staff.Calls.includes('fill ' + E.PasswordSelector + '#0 ' + this.ExpectedPassword)
-            if (this.Created && this.Granted && !this.Disabled && filledEmail && filledPassword)
-            {
-                this.Staff.Show(ConsoleUrl, [E.OverviewConnection])
-            }
-        })
-    }
-
-    private ShowEnvironments(): void
-    {
-        const T = TenantConsolePage
-        const texts: string[] = [T.NavLabel, T.EnvironmentsNav, T.CreateEnvironmentLabel]
-        this.Owner.Rows.clear()
-        if (this.EnvListed)
-        {
-            texts.push(Environment)
-            const row = this.EnvReady ? [T.RunningStatus, T.HealthyStatus] : [T.UnknownStatus, T.UnknownStatus]
-            texts.push(...row)
-            this.Owner.Rows.set(Environment, row)
-        }
-        else
-        {
-            texts.push(T.NoEnvironmentsText)
-        }
-        this.Owner.Show(ConsoleUrl, texts)
-    }
-
-    private CreateEnvironmentClicked(): void
-    {
-        const T = TenantConsolePage
-        if (!this.EnvDialogOpen)
-        {
-            this.EnvDialogOpen = true
-            this.Owner.Show(ConsoleUrl, [...this.Owner.Texts, T.CancelLabel], [[T.EnvironmentNameSelector, 1]])
-            return
-        }
-        this.EnvCreates++
-        this.EnvListed = true
-        this.EnvDialogOpen = false
-        this.Provisioned = 0
-        this.ShowEnvironments()
     }
 
     /** One look of the clock while the environment provisions. */
@@ -219,71 +158,82 @@ class StaffWorld
         if (this.Provisioned >= this.ProvisionSleeps)
         {
             this.EnvReady = true
-            this.ShowEnvironments()
         }
     }
 }
 
 describe('StaffSignInLeg', () =>
 {
-    it('creates the staff account, grants Admin and signs the staff user in through the realm in a fresh browser context', async () =>
+    it('the Owner signs in, creates the Development environment through the tenant-api and waits until it runs', async () =>
     {
         const w = new StaffWorld()
         await w.Leg().Run(w.Context)
         const E = EngineConsolePage
-        const T = TenantConsolePage
-        assert.equal(w.Creates, 1)
-        assert.ok(w.Granted)
-        const posts = w.Owner.RequestJsonCalls.filter(c => c.Method === 'POST')
-        assert.deepEqual(posts.find(c => c.Path === AdminBase + '/accounts')?.Body, { email: StaffEmail, principalId: Principal, password: w.ExpectedPassword })
-        assert.deepEqual(posts.find(c => c.Path === AdminBase + '/grants')?.Body, { subject: Principal, role: 'Admin' })
-        assert.equal(w.Context.Get(JourneyKeys.StaffEmail), StaffEmail)
-        assert.equal(w.Context.Get(JourneyKeys.StaffState), JourneyState.StaffCreated)
         // The Owner signed in with the engine's initial sign-in (no password change is asked for it).
         assert.ok(w.Owner.Calls.includes('fill ' + E.PasswordSelector + '#0 ' + OwnerPassword))
-        // Submit is the "Sign in" beside the password box, not the form's "Sign in" heading (the live idp-login shows both).
         assert.ok(w.Owner.Calls.includes('click ' + E.SignInButton + ' near ' + E.PasswordLabel))
-        // The Owner created the environment first, in the dialog's own name box, and waited for it to run healthy.
         assert.equal(w.EnvCreates, 1)
+        assert.deepEqual(w.CreateBody, { name: Environment, template: 'dev-blank', type: 'development' })
         assert.ok(w.EnvReady)
-        assert.ok(w.Owner.Calls.includes('fill ' + T.EnvironmentNameSelector + '#0 ' + Environment))
+        assert.equal(w.GraphCreates, 1)
+        assert.deepEqual(w.GraphBody, { name: GraphName })
+        const calls = w.Owner.RequestJsonCalls
+        const graphPost = calls.findIndex(c => c.Method === 'POST' && c.Path === GraphsRoute)
+        const lastEnvGet = calls.map(c => c.Method + ' ' + c.Path).lastIndexOf('GET ' + Collection)
+        assert.ok(graphPost > lastEnvGet)
         assert.equal(w.Context.Get(JourneyKeys.Environment), Environment)
         assert.equal(w.Context.Get(JourneyKeys.EnvironmentState), JourneyState.EnvironmentReady)
-        assert.ok(w.Owner.Calls.some(call => call.startsWith('click ' + T.CreateEnvironmentLabel + ' near')))
+        // No staff account or grant is made: the maker deploying is the Owner.
+        assert.ok(!w.Owner.RequestJsonCalls.some(c => c.Path.includes('/admin/')))
+        assert.equal(w.Context.Get(JourneyKeys.StaffEmail), undefined)
+        assert.equal(w.Context.Get(JourneyKeys.StaffState), undefined)
         const steps = w.Evidence.Sink.Lines.join('\n')
-        assert.match(steps, /local/i)
-        assert.ok(!JSON.stringify(w.Evidence.Sink.Lines).includes(w.ExpectedPassword))
-        assert.ok(!steps.includes(w.ExpectedPassword) && !steps.includes(OwnerPassword))
-        assert.ok(!JSON.stringify(w.Context).includes(w.ExpectedPassword))
+        assert.match(steps, /development/i)
+        assert.ok(!steps.includes(OwnerPassword))
         w.Evidence.Folder.Dispose()
     })
 
-    it('records the environment before creating it, and waits until it is ready', async () =>
+    it('records the environment before creating it, and waits until it is running', async () =>
     {
         const w = new StaffWorld()
         w.ProvisionSleeps = 5
         const seen: Array<string | undefined> = []
-        const original = w.Owner.OnClick.get(TenantConsolePage.CreateEnvironmentLabel)!
-        w.Owner.OnClick.set(TenantConsolePage.CreateEnvironmentLabel, () =>
+        const original = w.Owner.RequestJson
+        w.Owner.RequestJson = async (method, path, body) =>
         {
-            seen.push(w.Context.Get(JourneyKeys.Environment))
-            original()
-        })
+            if (method === 'POST' && path === Collection)
+            {
+                seen.push(w.Context.Get(JourneyKeys.Environment))
+            }
+            return original(method, path, body)
+        }
         await w.Leg().Run(w.Context)
-        assert.ok(seen.length > 0 && seen.every(value => value === Environment))
+        assert.deepEqual(seen, [Environment])
         assert.ok(w.Clock.Slept >= 5000)
         w.Evidence.Folder.Dispose()
     })
 
-    it('resumes: an environment already listed and ready is not created again', async () =>
+    it('resumes: an environment already running is not created again', async () =>
     {
         const w = new StaffWorld()
         w.EnvListed = true
         w.EnvReady = true
         await w.Leg().Run(w.Context)
         assert.equal(w.EnvCreates, 0)
+        assert.equal(w.GraphCreates, 1)
         assert.equal(w.Context.Get(JourneyKeys.EnvironmentState), JourneyState.EnvironmentReady)
-        assert.equal(w.Creates, 1)
+        w.Evidence.Folder.Dispose()
+    })
+
+    it('resumes: a graph already listed is not created again', async () =>
+    {
+        const w = new StaffWorld()
+        w.EnvListed = true
+        w.EnvReady = true
+        w.GraphListed = true
+        await w.Leg().Run(w.Context)
+        assert.equal(w.GraphCreates, 0)
+        assert.ok(w.Evidence.Sink.Lines.some(line => line.includes('the graph already exists')))
         w.Evidence.Folder.Dispose()
     })
 
@@ -298,18 +248,17 @@ describe('StaffSignInLeg', () =>
         w.Evidence.Folder.Dispose()
     })
 
-    it('fails when the environment never becomes ready', async () =>
+    it('fails when the environment never runs', async () =>
     {
         const w = new StaffWorld()
         w.ProvisionSleeps = Number.MAX_SAFE_INTEGER
         await assert.rejects(() => w.Leg().Run(w.Context), /timed out/)
         assert.equal(w.Context.Get(JourneyKeys.Environment), Environment)
         assert.notEqual(w.Context.Get(JourneyKeys.EnvironmentState), JourneyState.EnvironmentReady)
-        assert.equal(w.Creates, 0)
         w.Evidence.Folder.Dispose()
     })
 
-    it('records the address before creating the account', async () =>
+    it('records the console landing when the tenant-api fails', async () =>
     {
         const w = new StaffWorld()
         w.Owner.RequestJson = async () =>
@@ -317,34 +266,8 @@ describe('StaffSignInLeg', () =>
             throw new Error('HTTP 500 boom')
         }
         await assert.rejects(() => w.Leg().Run(w.Context), /boom/)
-        assert.equal(w.Context.Get(JourneyKeys.StaffEmail), StaffEmail)
-        assert.equal(w.Context.Get(JourneyKeys.StaffState), undefined)
+        assert.equal(w.Context.Get(JourneyKeys.Environment), Environment)
         assert.ok(w.Evidence.Sink.Lines.some(line => line.includes('landing url: ')))
-        w.Evidence.Folder.Dispose()
-    })
-
-    it('resumes: a staff account already listed is not created again', async () =>
-    {
-        const w = new StaffWorld()
-        w.Created = true
-        w.EnvListed = true
-        w.EnvReady = true
-        await w.Leg().Run(w.Context)
-        assert.equal(w.Creates, 0)
-        assert.ok(w.Granted)
-        assert.equal(w.Context.Get(JourneyKeys.StaffState), JourneyState.StaffCreated)
-        w.Evidence.Folder.Dispose()
-    })
-
-    it('does not grant twice when Admin is already granted', async () =>
-    {
-        const w = new StaffWorld()
-        w.Created = true
-        w.Granted = true
-        w.EnvListed = true
-        w.EnvReady = true
-        await w.Leg().Run(w.Context)
-        assert.equal(w.GrantPosts, 0)
         w.Evidence.Folder.Dispose()
     })
 
@@ -371,43 +294,14 @@ describe('StaffSignInLeg', () =>
         hosted.Evidence.Folder.Dispose()
     })
 
-    it('Clean disables the staff account from the context alone', async () =>
+    it('Clean disables nothing and reaches no console: the environment goes with the hive', async () =>
     {
         const w = new StaffWorld()
-        w.Created = true
-        w.Granted = true
-        w.Context.Set(JourneyKeys.StaffEmail, StaffEmail)
         w.Context.Set(JourneyKeys.Environment, Environment)
-        w.Context.Set(JourneyKeys.StaffState, JourneyState.StaffCreated)
-        await w.Leg().Clean(w.Context)
-        assert.equal(w.Disables, 1)
-        assert.ok(w.Disabled)
-        assert.ok(w.Owner.RequestJsonCalls.some(c => c.Method === 'DELETE' && c.Path === AdminBase + '/accounts/' + Principal))
-        assert.equal(w.Context.Get(JourneyKeys.StaffState), JourneyState.StaffDisabled)
-        w.Evidence.Folder.Dispose()
-    })
-
-    it('Clean has nothing to do when no staff account was recorded, or it is already disabled', async () =>
-    {
-        const w = new StaffWorld()
         await w.Leg().Clean(w.Context)
         assert.equal(w.Owner.Calls.length, 0)
-        w.Context.Set(JourneyKeys.StaffEmail, StaffEmail)
-        w.Context.Set(JourneyKeys.Environment, Environment)
-        w.Context.Set(JourneyKeys.StaffState, JourneyState.StaffDisabled)
-        await w.Leg().Clean(w.Context)
-        assert.equal(w.Owner.Calls.length, 0)
-        w.Evidence.Folder.Dispose()
-    })
-
-    it('Clean notes an account that was recorded but never listed', async () =>
-    {
-        const w = new StaffWorld()
-        w.Context.Set(JourneyKeys.StaffEmail, StaffEmail)
-        w.Context.Set(JourneyKeys.Environment, Environment)
-        await w.Leg().Clean(w.Context)
-        assert.equal(w.Disables, 0)
-        assert.ok(w.Evidence.Sink.Lines.some(line => line.includes('not listed')))
+        assert.equal(w.Owner.RequestJsonCalls.length, 0)
+        assert.equal(w.Evidence.Sink.Lines.length, 1)
         w.Evidence.Folder.Dispose()
     })
 })

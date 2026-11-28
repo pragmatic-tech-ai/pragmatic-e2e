@@ -15,10 +15,11 @@ import { StaffSignInLeg } from './staff-sign-in-leg.js'
 
 /**
  * Leg 8: Plexus realm-native sign-in and deploy (C5.1 (b)). Runs Plexus's own Electron journey spec
- * (apps/plexus/e2e/journey) against the live hosted environment's realm: the central registered customer identity
- * signs in through platform discovery against the real platform, then the hosted console names its realm. The console and
+ * (apps/plexus/e2e/journey) against the live hosted environment's realm: the Owner (the engine's initial sign-in, a
+ * tenant admin) signs in realm-native at the tenant console it is handed directly, then lists the environments the
+ * account may contribute to (account.Targets()) and contributes a graph to the selected one. The console and
  * idp hosts are aliased to the loopback in /etc/hosts, where the place-hosted leg's port-forward (including 443) listens;
- * the hosted development CA is handed to the canonical launcher, which trusts it for the Plexus main process. The central
+ * the hosted development CA is handed to the canonical launcher, which trusts it for the Plexus main process. The Owner
  * password goes to a private temp file (never an environment value, never logged). Clean has
  * nothing to undo: the hive's teardown removes the environment and the place-hosted leg removes the host aliases.
  */
@@ -72,7 +73,7 @@ export class PlexusLeg implements IJourneyLeg
     private static readonly SpecFailed = 'the Plexus journey spec failed with code '
     private static readonly OutputTail = '; output tail: '
     private static readonly Started = 'ran the Plexus journey spec against the hosted realm via the console at '
-    private static readonly Passed = 'Plexus signed in realm-native as the staff account at the environment realm and deployed a graph: '
+    private static readonly Passed = 'Plexus signed in realm-native as the Owner at the tenant realm, selected the environment from its contribute targets, and deployed a graph: '
     private static readonly NothingToClean = 'nothing to undo: the hive teardown removes the environment and place-hosted removes the host aliases'
 
     public constructor(

@@ -17,6 +17,7 @@
     "journey-dns",
     "customer-cluster",
     "tenant-realm",
-    "hosted-placement"
+    "hosted-placement",
+    "plexus-realm-sign-in"
   ]
 }
