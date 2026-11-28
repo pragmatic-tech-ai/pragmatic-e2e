@@ -49,9 +49,17 @@ export class PlexusLeg implements IJourneyLeg
     private static readonly EnvOwnerPasswordFile = 'PLEXUS_E2E_OWNER_PASSWORD_FILE'
     private static readonly EnvDesktopCaFile = 'PLEXUS_E2E_DESKTOP_CA_FILE'
     private static readonly EnvIdpCaFile = 'PLEXUS_E2E_IDP_CA_FILE'
-    private static readonly EnvIdpCertFile = 'PLEXUS_E2E_IDP_CERT_FILE'
     private static readonly EnvIdpLogin = 'PLEXUS_E2E_IDP_LOGIN'
     private static readonly IdpLoginBrowser = 'browser'
+    /** The in-hive tenant IdP login runs in a separate chromium; it reaches the hosted hosts through the forward. */
+    private static readonly EnvIdpResolverRules = 'PLEXUS_E2E_IDP_RESOLVER_RULES'
+    private static readonly EnvIdpInsecureTls = 'PLEXUS_E2E_IDP_INSECURE_TLS'
+    private static readonly MapPrefix = 'MAP '
+    private static readonly MapSeparator = ','
+    private static readonly Loopback = '127.0.0.1'
+    private static readonly HostTargetSpace = ' '
+    private static readonly PortColon = ':'
+    private static readonly HostSeparator = '.'
     private static readonly EnvRealmIssuer = 'PLEXUS_E2E_REALM_ISSUER'
     private static readonly EnvEnvironment = 'PLEXUS_JOURNEY_ENVIRONMENT'
     private static readonly EnvConsoleAddress = 'PLEXUS_JOURNEY_CONSOLE_ADDRESS'
@@ -60,6 +68,7 @@ export class PlexusLeg implements IJourneyLeg
     private static readonly FlagOn = '1'
     private static readonly SignInRealm = 'realm'
     private static readonly RepoMissing = 'the Plexus repository is not configured: set PRAGMATIC_PLEXUS_REPO to its checkout'
+    private static readonly OwnerMissing = 'the hosted engine Owner sign-in is not available (Secret pragmatic-owner-initial)'
     private static readonly SpecFailed = 'the Plexus journey spec failed with code '
     private static readonly OutputTail = '; output tail: '
     private static readonly Started = 'ran the Plexus journey spec against the hosted realm via the console at '
@@ -93,13 +102,26 @@ export class PlexusLeg implements IJourneyLeg
         // local account in the tenant realm, granted Admin on the environment `journey`; the realm it
         // authorizes at is the tenant realm (the idp host), which the console names.
         const consoleAddress = context.Require(JourneyKeys.ConsoleUrl)
+        // The separate IdP-login chromium reaches the hosted console/idp/env-realm hosts through the loopback
+        // forward (any port -> the forward port, which the console URL carries): Chromium bypasses /etc/hosts.
+        const target = L.Loopback + L.PortColon + new URL(consoleAddress).port
+        const envHost = StaffSignInLeg.Environment + L.HostSeparator + consoleHost
+        const resolverRules = [consoleHost, idpHost, envHost].map(host => L.MapPrefix + host + L.HostTargetSpace + target).join(L.MapSeparator)
         const overridden = process.env[L.EnvRealmIssuerOverride]
         const realmIssuer = overridden !== undefined && overridden.length > 0
             ? overridden
             : L.HttpsScheme + idpHost + L.RealmsSegment + context.Require(JourneyKeys.Tenant)
         this.aliases.Add([consoleHost, idpHost])
-        const email = StaffSignInLeg.EmailFor(context.RunId)
-        const password = this.identity.StaffPassword(email)
+        // Plexus signs in realm-native as the Owner — a tenant admin that lives in the realm the tenant console
+        // names (the staff account is provisioned in the environment realm, which the tenant console does not
+        // name, so the tenant realm rejects it). The Owner holds every console capability, env deploy included.
+        const owner = await this.clusters.For(context).Owner()
+        if (owner === undefined)
+        {
+            throw new WaitAbortError(L.OwnerMissing)
+        }
+        const email = owner.Email
+        const password = owner.Password
         const folder = mkdtempSync(join(tmpdir(), L.TempPrefix))
         try
         {
@@ -116,8 +138,9 @@ export class PlexusLeg implements IJourneyLeg
                 [L.EnvOwnerPasswordFile]: passwordFile,
                 [L.EnvDesktopCaFile]: caFile,
                 [L.EnvIdpCaFile]: caFile,
-                [L.EnvIdpCertFile]: caFile,
                 [L.EnvIdpLogin]: L.IdpLoginBrowser,
+                [L.EnvIdpResolverRules]: resolverRules,
+                [L.EnvIdpInsecureTls]: L.FlagOn,
                 [L.EnvRealmIssuer]: realmIssuer,
                 [L.EnvEnvironment]: StaffSignInLeg.Environment,
                 [L.EnvConsoleAddress]: consoleAddress,

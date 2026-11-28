@@ -21,6 +21,9 @@ const ConsoleUrl = 'https://acme-ab2c.hives.pragmatic-tech.ai:28444/'
 const IdpHost = 'idp-acme.hives.pragmatic-tech.ai'
 const Tenant = 'acme'
 const PlatformAddress = 'https://agent.pragmatic-tech.ai'
+const OwnerEmail = 'owner@acme.pragmatic-tech.ai'
+const OwnerPassword = 'owner-initial-pw-123'
+const OwnerSecret = 'pragmatic-owner-initial'
 const Seed = 's'.repeat(40)
 
 class FakeKubectl implements IProcessRunner
@@ -30,6 +33,10 @@ class FakeKubectl implements IProcessRunner
         if (argv.includes(CustomerCluster.DevCaSecret))
         {
             return new ProcessResult(0, JSON.stringify({ data: { 'ca.crt': Buffer.from('PEM-BODY').toString('base64') } }), '')
+        }
+        if (argv.includes(OwnerSecret))
+        {
+            return new ProcessResult(0, JSON.stringify({ data: { email: Buffer.from(OwnerEmail).toString('base64'), password: Buffer.from(OwnerPassword).toString('base64') } }), '')
         }
         return new ProcessResult(1, '', 'unexpected')
     }
@@ -99,30 +106,30 @@ describe('PlexusLeg', () =>
         assert.equal(w.Executor.Spawns.length, 1)
         const spawn = w.Executor.Spawns[0]
         const env = spawn.Options.Env
-        const staffEmail = StaffSignInLeg.EmailFor(RunId)
-        const staffPassword = w.Identity.StaffPassword(staffEmail)
         assert.equal(spawn.Program, 'xvfb-run')
         assert.deepEqual(spawn.Argv, ['-a', '--server-args=-screen 0 1920x1080x24', 'npx', 'playwright', 'test', 'e2e/journey', '--reporter=line'])
         assert.equal(spawn.Options.Cwd, join('/repos/plexus', 'apps/plexus'))
         assert.equal(env['SP_JOURNEY_E2E'], '1')
         assert.equal(env['PLEXUS_E2E_SIGN_IN'], 'realm')
         assert.equal(env['PLEXUS_E2E_PLATFORM_ADDRESS'], PlatformAddress)
-        assert.equal(env['PLEXUS_E2E_OWNER_EMAIL'], staffEmail)
-        assert.equal(spawn.PasswordText, staffPassword)
+        assert.equal(env['PLEXUS_E2E_OWNER_EMAIL'], OwnerEmail)
+        assert.equal(spawn.PasswordText, OwnerPassword)
         assert.equal(spawn.CaText, 'PEM-BODY')
         assert.equal(spawn.IdpCaText, 'PEM-BODY')
         assert.equal(env['PLEXUS_E2E_IDP_LOGIN'], 'browser')
-        assert.equal(env['PLEXUS_E2E_IDP_CERT_FILE'], env['PLEXUS_E2E_IDP_CA_FILE'], 'the idp cert pin reuses the dev-CA file')
+        assert.equal(env['PLEXUS_E2E_IDP_INSECURE_TLS'], '1')
+        const target = '127.0.0.1:28444'
+        assert.equal(env['PLEXUS_E2E_IDP_RESOLVER_RULES'], 'MAP ' + ConsoleHost + ' ' + target + ',MAP ' + IdpHost + ' ' + target + ',MAP journey.' + ConsoleHost + ' ' + target)
         assert.equal(env['PLEXUS_E2E_REALM_ISSUER'], 'https://' + IdpHost + '/realms/' + Tenant)
         assert.equal(env['PLEXUS_JOURNEY_ENVIRONMENT'], StaffSignInLeg.Environment)
         assert.equal(env['PLEXUS_JOURNEY_CONSOLE_ADDRESS'], ConsoleUrl)
         assert.equal(env['NODE_EXTRA_CA_CERTS'], undefined, 'the canonical launcher sets the node CA itself')
-        assert.ok(!Object.values(env).some(v => v === staffPassword), 'the password is never an environment value')
+        assert.ok(!Object.values(env).some(v => v === OwnerPassword), 'the password is never an environment value')
         const hosts = readFileSync(w.HostsFile, 'utf8')
         assert.ok(hosts.includes('127.0.0.1 ' + ConsoleHost), 'the console host is aliased')
         assert.ok(hosts.includes('127.0.0.1 ' + IdpHost), 'the idp host is aliased')
         assert.equal(w.Context.Get(JourneyKeys.PlexusState), JourneyState.PlexusSignedIn)
-        assert.ok(!w.Evidence.Sink.Lines.some(l => l.includes(staffPassword)))
+        assert.ok(!w.Evidence.Sink.Lines.some(l => l.includes(OwnerPassword)))
         w.Dispose()
     })
 
@@ -153,7 +160,7 @@ describe('PlexusLeg', () =>
     it('fails with the redacted output tail on a non-zero exit', async () =>
     {
         const w = new PlexusWorld()
-        const password = w.Identity.StaffPassword(StaffSignInLeg.EmailFor(RunId))
+        const password = OwnerPassword
         w.Executor.Code = 1
         w.Executor.Stdout = 'x'.repeat(10000) + ' the deploy broke ' + password
         await assert.rejects(() => w.Leg().Run(w.Context), (error: Error) =>
