@@ -30,8 +30,8 @@ export class CabinetDomainsPage
     public static readonly VerifiedText = 'Verified'
     public static readonly NotVerifiedText = 'Not verified'
     public static readonly PendingText = 'Waiting for the DNS record'
-    /** The record's value as the cabinet's platform issues it (`pragmatic-verify=<token>`). */
-    public static readonly ValuePattern = /^pragmatic-verify=\S+$/
+    /** The record's value as the cabinet's platform issues it (`pragmatic-domain-verification=<token>`; see pragmatic-tenant-plane DomainVerificationRecord). */
+    public static readonly ValuePattern = /^pragmatic-domain-verification=\S+$/
     public static readonly PressIntervalMs = 5_000
     public static readonly CheckIntervalMs = 10_000
     /** The refusals that pass: the statement on its way, an outage, a lost answer (pragmatic-cabinet `CabinetCopy`). */
@@ -77,7 +77,12 @@ export class CabinetDomainsPage
         {
             if (await page.HasText(D.FormTitle))
             {
-                return WaitObservation.Met(true, D.FormTitle)
+                // The title shows while the section is still loading, and the load's re-render rewrites the input; settle first.
+                if (await page.Count(D.DomainSelector) > 0 && !await page.HasText(D.Loading))
+                {
+                    return WaitObservation.Met(true, D.FormTitle)
+                }
+                return WaitObservation.NotYet<boolean>(D.StillLoading)
             }
             const refused = await this.cabinet.ShownState(page, D.WaitedRefusals)
             if (refused !== undefined)
@@ -110,7 +115,7 @@ export class CabinetDomainsPage
 
     /**
      * On the opened section: enters the domain and presses "Get the DNS record" until the row shows the TXT record's
-     * name (`_pragmatic-verify.<domain>`) and value (`pragmatic-verify=<token>`); a final refusal fails at once, a
+     * name (`_pragmatic-verification.<domain>`) and value (`pragmatic-domain-verification=<token>`); a final refusal fails at once, a
      * waited one presses again at the slow pace.
      */
     public async Start(page: IJourneyPage, domain: string, deadlineMs: number): Promise<DomainChallenge>
@@ -130,7 +135,12 @@ export class CabinetDomainsPage
             const waited = await this.cabinet.ShownState(page, D.WaitedRefusals)
             if (waited === undefined)
             {
-                await this.cabinet.ThrowRefusal(page, D.SectionRefusals)
+                if (await page.InputValue(D.DomainSelector) === domain)
+                {
+                    await this.cabinet.ThrowRefusal(page, D.SectionRefusals)
+                }
+                // A re-render blanked the input, so the refusal is spurious: enter the domain again and press again.
+                await page.Fill(D.DomainSelector, domain)
             }
             // The form keeps its values after a refusal; a press clears the refusal and asks again.
             await page.ClickText(D.StartButton)

@@ -18,8 +18,8 @@ const Cabinet = 'https://cabinet.example'
 const RunId = 'run-0001'
 const ClientName = 'journey-run-0001'
 const Domain = 'run-0001.journey.pragmatic-lab.com'
-const TxtName = '_pragmatic-verify.' + Domain
-const TxtValue = 'pragmatic-verify=abc123'
+const TxtName = '_pragmatic-verification.' + Domain
+const TxtValue = 'pragmatic-domain-verification=abc123'
 
 /** The journey's DNS, standing in: the records written, in memory; names outside the subdomain are refused. */
 class FakeDns implements IJourneyDns

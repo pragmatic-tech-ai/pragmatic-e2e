@@ -39,6 +39,8 @@ export interface IJourneyPage
     Count(selector: string): Promise<number>
     Fill(selector: string, value: string, index?: number): Promise<void>
     Press(selector: string, key: string, index?: number): Promise<void>
+    /** The current value of a form input (for re-filling a Mural native input a re-render may have blanked). */
+    InputValue(selector: string, index?: number): Promise<string>
     Hrefs(): Promise<string[]>
     Frame(host: string): IJourneyFrame | undefined
     ScreenshotPage(): IScreenshotPage
@@ -264,6 +266,11 @@ export class PlaywrightJourneyPage implements IJourneyPage
     public Press(selector: string, key: string, index: number = 0): Promise<void>
     {
         return this.page.locator(selector).nth(index).press(key)
+    }
+
+    public InputValue(selector: string, index: number = 0): Promise<string>
+    {
+        return this.page.locator(selector).nth(index).inputValue()
     }
 
     public async Hrefs(): Promise<string[]>

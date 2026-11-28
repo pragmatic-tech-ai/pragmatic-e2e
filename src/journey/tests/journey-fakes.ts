@@ -126,6 +126,8 @@ export class FakePage implements IJourneyPage
     public readonly Texts = new Set<string>()
     public readonly Selectors = new Map<string, number>()
     public readonly Calls: string[] = []
+    /** What each input (by selector) holds: set by Fill, or by a test to model a re-render blanking it. */
+    public readonly InputValues = new Map<string, string>()
     public readonly OnClick = new Map<string, () => void>()
     public readonly OnGoto = new Map<string, () => void>()
     public readonly OnPress = new Map<string, () => void>()
@@ -199,6 +201,12 @@ export class FakePage implements IJourneyPage
     public async Fill(selector: string, value: string, index: number = 0): Promise<void>
     {
         this.Calls.push('fill ' + selector + '#' + index + ' ' + value)
+        this.InputValues.set(selector, value)
+    }
+
+    public async InputValue(selector: string, _index: number = 0): Promise<string>
+    {
+        return this.InputValues.get(selector) ?? ''
     }
 
     public async Press(selector: string, key: string, index: number = 0): Promise<void>
