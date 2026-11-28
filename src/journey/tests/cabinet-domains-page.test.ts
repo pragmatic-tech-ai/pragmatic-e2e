@@ -134,6 +134,22 @@ describe('CabinetDomainsPage', () =>
         assert.equal(await s.Page.InputValue(D.DomainSelector), Domain)
     })
 
+    it('Check waits out the DNS propagation before the first Check press', async () =>
+    {
+        const s = new DomainsPageScenario()
+        const D = CabinetDomainsPage
+        s.ShowRecord()
+        let sleptAtFirstPress: number | undefined
+        s.Page.OnClick.set(D.CheckButton, () =>
+        {
+            sleptAtFirstPress ??= s.Clock.Slept
+            s.Page.Show(Cabinet + CabinetPage.RootPath, [D.NavLabel, D.FormTitle, D.StartButton, D.VerifiedText], [[D.DomainSelector, 1]])
+        })
+        await s.Driver.Check(s.Page, Domain, 300_000)
+        assert.ok(sleptAtFirstPress !== undefined, 'Check was pressed')
+        assert.ok(sleptAtFirstPress >= D.PropagationMs, 'the propagation delay passed before the first press')
+    })
+
     it('Start still fails fast on a genuine final refusal while the input holds the domain', async () =>
     {
         const s = new DomainsPageScenario()

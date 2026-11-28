@@ -33,7 +33,14 @@ export class CabinetDomainsPage
     /** The record's value as the cabinet's platform issues it (`pragmatic-domain-verification=<token>`; see pragmatic-tenant-plane DomainVerificationRecord). */
     public static readonly ValuePattern = /^pragmatic-domain-verification=\S+$/
     public static readonly PressIntervalMs = 5_000
-    public static readonly CheckIntervalMs = 10_000
+    /**
+     * The pace of the Check presses: slow enough to stay under the platform's verification throttle (pragmatic-platform-admin
+     * PlatformEmailDomains `VerifyMaxHits` = 10 lookups per 15 minutes, then a 15-minute lockout). With the leg's 300 s Check
+     * deadline this is about 5 lookups.
+     */
+    public static readonly CheckIntervalMs = 60_000
+    /** Cloudflare write-to-resolver propagation headroom, so the first lookup sees the record and the platform resolver does not negative-cache the zone's 30-minute SOA minimum. */
+    public static readonly PropagationMs = 45_000
     /** The refusals that pass: the statement on its way, an outage, a lost answer (pragmatic-cabinet `CabinetCopy`). */
     public static readonly WaitedRefusals: readonly string[] = [
         CabinetPage.NotAdminError,
@@ -155,6 +162,7 @@ export class CabinetDomainsPage
     public async Check(page: IJourneyPage, domain: string, deadlineMs: number): Promise<void>
     {
         const D = CabinetDomainsPage
+        await this.waiter.Clock.Sleep(D.PropagationMs)
         await page.ClickText(D.CheckButton)
         await this.waiter.Until(D.ToBeVerified + domain, async () =>
         {
