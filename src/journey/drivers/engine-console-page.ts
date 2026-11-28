@@ -147,26 +147,36 @@ export class EngineConsolePage
         const E = EngineConsolePage
         await this.waiter.Until(E.PendingShown + sentence, async () =>
         {
-            if ((await page.TextNear(sentence, E.ApprovePattern)) !== E.NoValue)
+            // The change shows on the Approvals view ("Changes from Pragmatic"), which loads the hive's pending changes
+            // after a moment ("Loading the changes from your hive..."). The console shows each change as a card (the
+            // sentence, its expiry, then Approve/Reject below), not a row, so Approve is not vertically beside the
+            // sentence: detect the pending change by the sentence plus an Approve button on the page (one change per run),
+            // and approve it with ClickTextNear, which clicks the Approve nearest the sentence.
+            if (await page.HasText(sentence) && (await page.TextMatching(E.ApprovePattern)).trim() !== E.NoValue)
             {
                 return WaitObservation.Met(true, sentence)
             }
-            const badge = await this.PendingBadge(page)
-            if (badge === E.NoValue)
+            // The change shows on the Approvals view, which the console loads from the hive on each visit; the intent may
+            // not have arrived on the first visit, so re-navigate (reload) each cycle until it is listed, as ExpectApplied
+            // does, rather than idling on a view loaded before the intent landed.
+            if (await page.HasText(E.ChangesButton))
+            {
+                await page.ClickText(E.ChangesButton)
+            }
+            else if (await page.HasText(E.OverviewConnection))
+            {
+                await page.ClickText(E.OverviewConnection)
+            }
+            else
             {
                 await this.SignIn(page, owner)
-                return WaitObservation.NotYet<boolean>(E.NoBadge)
             }
-            if (!await page.HasText(sentence))
-            {
-                await page.ClickText(badge)
-            }
-            return WaitObservation.NotYet<boolean>(badge)
+            return WaitObservation.NotYet<boolean>(E.NoBadge)
         }, E.PendingBudgetMs, E.ReloadIntervalMs)
         await page.ClickTextNear(E.ApproveButton, sentence)
         await this.waiter.Until(E.Applying, async () =>
         {
-            const state = (await page.TextNear(sentence, E.ApplyingOrApplied)).trim()
+            const state = (await page.TextMatching(E.ApplyingOrApplied)).trim()
             if (state !== E.NoValue)
             {
                 return WaitObservation.Met(true, state)
@@ -203,8 +213,8 @@ export class EngineConsolePage
                 return WaitObservation.NotYet<number>(E.ChangesShown)
             }
             const rows = (await page.TextsMatching(exact)).length
-            const applied = (await page.TextNear(sentence, E.AppliedPattern)) !== E.NoValue
-            const approvable = (await page.TextNear(sentence, E.ApprovePattern)) !== E.NoValue
+            const applied = (await page.TextMatching(E.AppliedPattern)).trim() !== E.NoValue
+            const approvable = (await page.TextMatching(E.ApprovePattern)).trim() !== E.NoValue
             if (applied && !approvable)
             {
                 return WaitObservation.Met(rows, sentence)
