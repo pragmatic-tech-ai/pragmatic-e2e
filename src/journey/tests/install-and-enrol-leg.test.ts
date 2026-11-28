@@ -235,9 +235,10 @@ class LegWorld
         const approvals = (): void =>
         {
             const state = this.Applied ? 'Applied' : 'Waiting for approval'
+            // The console shows the change as a card: the sentence, its state, and (while pending) Approve. Once applied
+            // no Approve remains anywhere — the leg takes exactly one change per run, so Approve/Applied are read page-wide.
             const row = this.Applied ? [state] : [state, E.ApproveButton]
-            // The Approve word elsewhere on the page (another row) must not count for this one.
-            this.ShowConsole([E.ApprovalsTitle, 'Approve'], [[sentence, row]])
+            this.ShowConsole([E.ApprovalsTitle], [[sentence, row]])
         }
         c.OnClick.set('1 change to approve', approvals)
         c.OnClick.set(E.ChangesButton, approvals)

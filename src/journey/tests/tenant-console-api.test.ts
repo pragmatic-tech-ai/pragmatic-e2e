@@ -124,7 +124,7 @@ describe('TenantConsoleApi', () =>
         assert.deepEqual(w.Page.RequestJsonCalls, [{ Method: 'POST', Path: '/tenant-api/environments/journey/graphs', Body: { name: 'journey-graph' } }])
     })
 
-    it('GraphPackageCount returns the listed graph's packageCount, 0 when absent or not numeric', async () =>
+    it('GraphPackageCount returns the listed graph\'s packageCount, 0 when absent or not numeric', async () =>
     {
         const w = new ApiWorld()
         const path = 'GET /tenant-api/environments/journey/graphs'
