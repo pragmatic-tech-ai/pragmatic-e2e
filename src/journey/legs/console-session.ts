@@ -27,7 +27,7 @@ export class ConsoleSession
 
     public Engine(): EngineConsolePage
     {
-        return new EngineConsolePage(this.context.Require(JourneyKeys.ConsoleUrl), this.context.Require(JourneyKeys.ConsoleHost), this.waiter)
+        return new EngineConsolePage(this.context.Require(JourneyKeys.ConsoleUrl), this.context.Require(JourneyKeys.ConsoleHost), this.waiter, this.waiter.Clock)
     }
 
     /**

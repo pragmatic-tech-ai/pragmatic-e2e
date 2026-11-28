@@ -23,8 +23,6 @@ export class JourneyKeys
     public static readonly DomainState = 'domainState'
     public static readonly Environment = 'environment'
     public static readonly EnvironmentState = 'environmentState'
-    public static readonly StaffEmail = 'staffEmail'
-    public static readonly StaffState = 'staffState'
     public static readonly PlexusState = 'plexusState'
     public static readonly GraphsState = 'graphsState'
 }
@@ -49,9 +47,6 @@ export enum JourneyState
     ConsoleTrusted = 'verified',
     DomainChallenged = 'challenged',
     DomainVerified = 'domain-verified',
-    StaffCreated = 'staff-created',
-    StaffSignedIn = 'staff-signed-in',
-    StaffDisabled = 'staff-disabled',
     PlexusSignedIn = 'plexus-signed-in',
     GraphsListed = 'graphs-listed',
 }
@@ -66,7 +61,7 @@ export enum JourneyLegName
     InstallAndEnrol = 'install-and-enrol',
     PlaceHosted = 'place-hosted',
     Domain = 'domain',
-    StaffSignIn = 'staff-sign-in',
+    EnvironmentSetup = 'environment-setup',
     Plexus = 'plexus',
     DeployGraphs = 'deploy-graphs',
 }

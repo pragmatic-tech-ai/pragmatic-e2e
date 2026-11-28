@@ -14,16 +14,16 @@ import { ConsoleSession } from './console-session.js'
 import { JourneyKeys, JourneyLegName, JourneyState } from './journey-keys.js'
 
 /**
- * Leg 7 (the staff sign-in slot, kept under its name for now): the Owner, signed in to the customer's engine console with
+ * Leg 7 (environment setup): the Owner, signed in to the customer's engine console with
  * the engine's initial sign-in, creates the Development environment `journey` through the tenant-api (template `dev-blank`,
  * type `development`: the type the desktop relay's contribute action requires) and waits until it is running, then creates the graph `journey-graph` in it (unless it exists). Plexus, signed
  * in as the same Owner, later contributes a graph to it; no per-environment staff account is made, since the maker deploying
  * is the Owner. The environment's name is recorded before it is created, so the clean of a killed run names it. Clean has
  * nothing to undo: the environment is torn down with the hive (the hive legs' Clean deletes the cluster or leaves the hive).
  */
-export class StaffSignInLeg implements IJourneyLeg
+export class EnvironmentSetupLeg implements IJourneyLeg
 {
-    public readonly Name = JourneyLegName.StaffSignIn
+    public readonly Name = JourneyLegName.EnvironmentSetup
     public readonly Dependencies: readonly JourneyDependency[]
     /** Above its waits' sum: the sign-in (2 min) and the environment (10 min). */
     public readonly DeadlineMs = 30 * 60_000
@@ -56,7 +56,7 @@ export class StaffSignInLeg implements IJourneyLeg
 
     public async Run(context: JourneyContext): Promise<void>
     {
-        const L = StaffSignInLeg
+        const L = EnvironmentSetupLeg
         const session = this.Session(context)
         const owner = await this.browser.ConsolePage(await session.Pins(), session.ResolverRules())
         const engine = session.Engine()
@@ -84,7 +84,7 @@ export class StaffSignInLeg implements IJourneyLeg
 
     public async Clean(_context: JourneyContext): Promise<void>
     {
-        this.evidence.Step(this.Name, StaffSignInLeg.NothingToUndo)
+        this.evidence.Step(this.Name, EnvironmentSetupLeg.NothingToUndo)
     }
 
     private Session(context: JourneyContext): ConsoleSession
@@ -115,8 +115,8 @@ export class StaffSignInLeg implements IJourneyLeg
     /** Records a stuck page's real landing: its url, its visible body text and (when the host is allow-listed) a screenshot. */
     private async Diagnose(page: IJourneyPage): Promise<void>
     {
-        this.evidence.Step(this.Name, StaffSignInLeg.DiagnosticUrl + page.Url())
-        this.evidence.Step(this.Name, StaffSignInLeg.DiagnosticBody + await page.BodyText())
+        this.evidence.Step(this.Name, EnvironmentSetupLeg.DiagnosticUrl + page.Url())
+        this.evidence.Step(this.Name, EnvironmentSetupLeg.DiagnosticBody + await page.BodyText())
         await this.evidence.FailureScreenshot(this.Name, page.ScreenshotPage())
     }
 }

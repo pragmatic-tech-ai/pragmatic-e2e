@@ -29,7 +29,7 @@ import { PayLeg } from './pay-leg.js'
 import { DeployGraphsLeg } from './deploy-graphs-leg.js'
 import { PlexusLeg } from './plexus-leg.js'
 import { PendingLeg } from './pending-leg.js'
-import { StaffSignInLeg } from './staff-sign-in-leg.js'
+import { EnvironmentSetupLeg } from './environment-setup-leg.js'
 import { RegisterLeg, type IUncleanedRuns } from './register-leg.js'
 import { TenantLeg } from './tenant-leg.js'
 import { VisitLeg } from './visit-leg.js'
@@ -101,7 +101,7 @@ export class JourneyLegs
             new TenantLeg(new CabinetTenantsPage(session, cabinet, inputs.Waiter), inputs.Evidence),
             hive,
             ...domain,
-            new StaffSignInLeg(inputs.Browser, engine, inputs.Trust, inputs.Waiter, inputs.Evidence, hiveDependency),
+            new EnvironmentSetupLeg(inputs.Browser, engine, inputs.Trust, inputs.Waiter, inputs.Evidence, hiveDependency),
             ...later,
         ]
     }

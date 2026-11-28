@@ -10,7 +10,7 @@ import type { IEngineClusterSource } from '../live/engine-secrets.js'
 import { WaitAbortError, type Waiter } from '../waiter.js'
 import { ConsoleSession } from './console-session.js'
 import { JourneyKeys, JourneyLegName, JourneyState } from './journey-keys.js'
-import { StaffSignInLeg } from './staff-sign-in-leg.js'
+import { EnvironmentSetupLeg } from './environment-setup-leg.js'
 
 /**
  * Leg 9: deploy graphs (C5.1 (b)). An independent confirmation of the Plexus leg: the Owner, signed in to the engine
@@ -49,7 +49,7 @@ export class DeployGraphsLeg implements IJourneyLeg
     public async Run(context: JourneyContext): Promise<void>
     {
         const L = DeployGraphsLeg
-        const environment = StaffSignInLeg.Environment
+        const environment = EnvironmentSetupLeg.Environment
         const session = new ConsoleSession(context, this.trust, this.clusters, this.waiter)
         const owner = await this.browser.ConsolePage(await session.Pins(), session.ResolverRules())
         const engine = session.Engine()

@@ -11,7 +11,7 @@ import type { JourneyIdentity } from '../live/journey-identity.js'
 import { ProcessOptions, type IProcessExecutor } from '../live/process-runner.js'
 import { WaitAbortError } from '../waiter.js'
 import { JourneyKeys, JourneyLegName, JourneyState } from './journey-keys.js'
-import { StaffSignInLeg } from './staff-sign-in-leg.js'
+import { EnvironmentSetupLeg } from './environment-setup-leg.js'
 
 /**
  * Leg 8: Plexus realm-native sign-in and deploy (C5.1 (b)). Runs Plexus's own Electron journey spec
@@ -106,7 +106,7 @@ export class PlexusLeg implements IJourneyLeg
         // The separate IdP-login chromium reaches the hosted console/idp/env-realm hosts through the loopback
         // forward (any port -> the forward port, which the console URL carries): Chromium bypasses /etc/hosts.
         const target = L.Loopback + L.PortColon + new URL(consoleAddress).port
-        const envHost = StaffSignInLeg.Environment + L.HostSeparator + consoleHost
+        const envHost = EnvironmentSetupLeg.Environment + L.HostSeparator + consoleHost
         const resolverRules = [consoleHost, idpHost, envHost].map(host => L.MapPrefix + host + L.HostTargetSpace + target).join(L.MapSeparator)
         const overridden = process.env[L.EnvRealmIssuerOverride]
         const realmIssuer = overridden !== undefined && overridden.length > 0
@@ -143,7 +143,7 @@ export class PlexusLeg implements IJourneyLeg
                 [L.EnvIdpResolverRules]: resolverRules,
                 [L.EnvIdpInsecureTls]: L.FlagOn,
                 [L.EnvRealmIssuer]: realmIssuer,
-                [L.EnvEnvironment]: StaffSignInLeg.Environment,
+                [L.EnvEnvironment]: EnvironmentSetupLeg.Environment,
                 [L.EnvConsoleAddress]: consoleAddress,
             }
             const result = await this.executor.Execute(L.Program, L.SpecArgv, new ProcessOptions(join(this.plexusRepo, L.AppFolder), env), L.SpecTimeoutMs)

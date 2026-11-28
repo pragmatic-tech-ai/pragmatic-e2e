@@ -5,11 +5,10 @@ import { JourneyContext } from '../journey-context.js'
 import { JourneyDependency } from '../journey-dependency.js'
 import { JourneyPath } from '../journey-path.js'
 import { JourneyKeys, JourneyLegName, JourneyState } from '../legs/journey-keys.js'
-import { StaffSignInLeg } from '../legs/staff-sign-in-leg.js'
+import { EnvironmentSetupLeg } from '../legs/environment-setup-leg.js'
 import type { IConsoleTrust } from '../live/console-trust.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { FixedEngineClusterSource, type IEngineClusterSource } from '../live/engine-secrets.js'
-import { JourneyIdentity } from '../live/journey-identity.js'
 import { ProcessResult, type IProcessRunner } from '../live/process-runner.js'
 import { Waiter } from '../waiter.js'
 import { FakeBrowser, FakeClock, TestEvidence } from './journey-fakes.js'
@@ -34,8 +33,6 @@ const ConsoleUrl = 'https://' + ConsoleHost + ':28443/'
 const Environment = 'journey'
 const OwnerEmail = 'owner@localtest.me'
 const OwnerPassword = 'Initial-Owner-Password-0123456789'
-const StaffEmail = 'staff@' + RunId + '.journey.pragmatic-lab.com'
-const Seed = 's'.repeat(40)
 const Collection = '/tenant-api/environments'
 const GraphsRoute = '/tenant-api/environments/journey/graphs'
 const GraphName = 'journey-graph'
@@ -105,10 +102,10 @@ class StaffWorld
         this.WireOwner()
     }
 
-    public Leg(): StaffSignInLeg
+    public Leg(): EnvironmentSetupLeg
     {
         const dependency = this.Path === JourneyPath.Hosted ? JourneyDependency.HostedPlacement : JourneyDependency.CustomerCluster
-        return new StaffSignInLeg(this.Browser, this.Source, this.Trust, this.Waiter, this.Evidence.Evidence, dependency)
+        return new EnvironmentSetupLeg(this.Browser, this.Source, this.Trust, this.Waiter, this.Evidence.Evidence, dependency)
     }
 
     private WireOwner(): void
@@ -162,7 +159,7 @@ class StaffWorld
     }
 }
 
-describe('StaffSignInLeg', () =>
+describe('EnvironmentSetupLeg', () =>
 {
     it('the Owner signs in, creates the Development environment through the tenant-api and waits until it runs', async () =>
     {
@@ -185,8 +182,6 @@ describe('StaffSignInLeg', () =>
         assert.equal(w.Context.Get(JourneyKeys.EnvironmentState), JourneyState.EnvironmentReady)
         // No staff account or grant is made: the maker deploying is the Owner.
         assert.ok(!w.Owner.RequestJsonCalls.some(c => c.Path.includes('/admin/')))
-        assert.equal(w.Context.Get(JourneyKeys.StaffEmail), undefined)
-        assert.equal(w.Context.Get(JourneyKeys.StaffState), undefined)
         const steps = w.Evidence.Sink.Lines.join('\n')
         assert.match(steps, /development/i)
         assert.ok(!steps.includes(OwnerPassword))
@@ -287,7 +282,7 @@ describe('StaffSignInLeg', () =>
         const D = JourneyDependency
         const enrolled = new StaffWorld(JourneyPath.Enrolled)
         const hosted = new StaffWorld(JourneyPath.Hosted)
-        assert.equal(enrolled.Leg().Name, JourneyLegName.StaffSignIn)
+        assert.equal(enrolled.Leg().Name, JourneyLegName.EnvironmentSetup)
         assert.deepEqual(enrolled.Leg().Dependencies, [D.EntitlementDelivery, D.CustomerCluster, D.TenantRealm])
         assert.deepEqual(hosted.Leg().Dependencies, [D.EntitlementDelivery, D.HostedPlacement, D.TenantRealm])
         enrolled.Evidence.Folder.Dispose()
@@ -303,20 +298,5 @@ describe('StaffSignInLeg', () =>
         assert.equal(w.Owner.RequestJsonCalls.length, 0)
         assert.equal(w.Evidence.Sink.Lines.length, 1)
         w.Evidence.Folder.Dispose()
-    })
-})
-
-describe('JourneyIdentity.StaffPassword', () =>
-{
-    it('derives a stable, seed-bound password in the customer password shape, apart from it', () =>
-    {
-        const a = new JourneyIdentity(JourneyPath.Enrolled, 'pragmatic-lab.com', Seed)
-        const b = new JourneyIdentity(JourneyPath.Enrolled, 'pragmatic-lab.com', Seed)
-        const other = new JourneyIdentity(JourneyPath.Enrolled, 'pragmatic-lab.com', 'y'.repeat(40))
-        assert.equal(a.StaffPassword(StaffEmail), b.StaffPassword(StaffEmail))
-        assert.notEqual(a.StaffPassword(StaffEmail), other.StaffPassword(StaffEmail))
-        assert.notEqual(a.StaffPassword(StaffEmail), a.StaffPassword('staff@other.journey.pragmatic-lab.com'))
-        assert.notEqual(a.StaffPassword(a.Email), a.Password)
-        assert.match(a.StaffPassword(StaffEmail), /^[A-Za-z0-9_-]{24}aA1!$/)
     })
 })

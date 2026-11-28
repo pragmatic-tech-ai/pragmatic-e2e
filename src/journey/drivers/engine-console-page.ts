@@ -1,4 +1,4 @@
-import { WaitAbortError, WaitObservation, type Waiter } from '../waiter.js'
+import { SystemJourneyClock, WaitAbortError, WaitObservation, type IJourneyClock, type Waiter } from '../waiter.js'
 import type { OwnerSignIn } from '../live/customer-cluster.js'
 import type { IJourneyPage } from './journey-page.js'
 
@@ -57,15 +57,20 @@ export class EngineConsolePage
     private static readonly StartAnchor = '^'
     private static readonly EndAnchor = '$'
 
-    public constructor(private readonly consoleUrl: string, private readonly consoleHost: string, private readonly waiter: Waiter)
+    public constructor(private readonly consoleUrl: string, private readonly consoleHost: string, private readonly waiter: Waiter, private readonly clock: IJourneyClock = new SystemJourneyClock())
     {
     }
 
-    /** Opens (or reloads) the console and signs the Owner in once on the realm's page when it asks; waits for the overview. */
+    /**
+     * Opens (or reloads) the console and signs the Owner in once on the realm's page when it asks; waits for the overview.
+     * While neither the form nor the overview shows (the begin can fail transiently, landing on an error page) it reloads
+     * the console to retry the begin, no more often than ReloadIntervalMs.
+     */
     public async SignIn(page: IJourneyPage, owner: () => Promise<OwnerSignIn | undefined>): Promise<void>
     {
         const E = EngineConsolePage
         await page.Goto(this.consoleUrl)
+        let lastLoadAt = this.clock.Now()
         let submitted = false
         await this.waiter.Until(E.SignedIn, async () =>
         {
@@ -73,7 +78,13 @@ export class EngineConsolePage
             {
                 return WaitObservation.Met(true, E.OverviewConnection)
             }
-            if (!submitted && await page.Count(E.EmailSelector) > 0 && await page.Count(E.PasswordSelector) > 0 && await page.HasText(E.SignInButton))
+            const formShown = await page.Count(E.EmailSelector) > 0 && await page.Count(E.PasswordSelector) > 0 && await page.HasText(E.SignInButton)
+            if (!submitted && !formShown && this.clock.Now() - lastLoadAt >= E.ReloadIntervalMs)
+            {
+                await page.Goto(this.consoleUrl)
+                lastLoadAt = this.clock.Now()
+            }
+            else if (!submitted && formShown)
             {
                 const signIn = await owner()
                 if (signIn !== undefined)

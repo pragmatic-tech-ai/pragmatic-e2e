@@ -7,7 +7,7 @@ import { JourneyDependency } from '../journey-dependency.js'
 import { JourneyPath } from '../journey-path.js'
 import { JourneyKeys, JourneyState } from '../legs/journey-keys.js'
 import { PlexusLeg } from '../legs/plexus-leg.js'
-import { StaffSignInLeg } from '../legs/staff-sign-in-leg.js'
+import { EnvironmentSetupLeg } from '../legs/environment-setup-leg.js'
 import { FixedEngineClusterSource } from '../live/engine-secrets.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { HostAliases } from '../live/hosted-cluster.js'
@@ -121,7 +121,7 @@ describe('PlexusLeg', () =>
         const target = '127.0.0.1:28444'
         assert.equal(env['PLEXUS_E2E_IDP_RESOLVER_RULES'], 'MAP ' + ConsoleHost + ' ' + target + ',MAP ' + IdpHost + ' ' + target + ',MAP journey.' + ConsoleHost + ' ' + target)
         assert.equal(env['PLEXUS_E2E_REALM_ISSUER'], 'https://' + IdpHost + '/realms/' + Tenant)
-        assert.equal(env['PLEXUS_JOURNEY_ENVIRONMENT'], StaffSignInLeg.Environment)
+        assert.equal(env['PLEXUS_JOURNEY_ENVIRONMENT'], EnvironmentSetupLeg.Environment)
         assert.equal(env['PLEXUS_JOURNEY_CONSOLE_ADDRESS'], ConsoleUrl)
         assert.equal(env['NODE_EXTRA_CA_CERTS'], undefined, 'the canonical launcher sets the node CA itself')
         assert.ok(!Object.values(env).some(v => v === OwnerPassword), 'the password is never an environment value')

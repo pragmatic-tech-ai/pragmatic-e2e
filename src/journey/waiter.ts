@@ -147,6 +147,11 @@ export class Waiter
     {
     }
 
+    public get Clock(): IJourneyClock
+    {
+        return this.clock
+    }
+
     /** Polls `probe` every interval (this waiter's, or `intervalMs` for a slower probe such as a rate-limited API). */
     public async Until<T>(condition: string, probe: () => Promise<WaitObservation<T>>, deadlineMs: number, intervalMs: number = this.intervalMs): Promise<T>
     {

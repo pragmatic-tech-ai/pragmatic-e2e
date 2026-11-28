@@ -256,7 +256,7 @@ export class InstallAndEnrolLeg implements IJourneyLeg
 
     private Console(context: JourneyContext): EngineConsolePage
     {
-        return new EngineConsolePage(context.Require(JourneyKeys.ConsoleUrl), context.Require(JourneyKeys.ConsoleHost), this.waiter)
+        return new EngineConsolePage(context.Require(JourneyKeys.ConsoleUrl), context.Require(JourneyKeys.ConsoleHost), this.waiter, this.waiter.Clock)
     }
 
     private static Names(names: readonly string[]): string
