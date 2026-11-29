@@ -14,7 +14,7 @@ import type { IJourneyLeg } from '../journey-leg.js'
 import { JourneyPath } from '../journey-path.js'
 import { CentralAccount } from '../live/central-account.js'
 import { ConsoleTrust, type IConsoleTrust } from '../live/console-trust.js'
-import { CustomerCluster } from '../live/customer-cluster.js'
+import { CustomerCluster, CustomerReachSource } from '../live/customer-cluster.js'
 import { FixedEngineClusterSource } from '../live/engine-secrets.js'
 import { HostedClusters, HostedEngineClusterSource } from '../live/hosted-cluster.js'
 import type { JourneyIdentity } from '../live/journey-identity.js'
@@ -22,13 +22,11 @@ import { NodeProcessRunner, type IProcessExecutor, type IProcessRunner, type IPr
 import { LegAbort, type Waiter } from '../waiter.js'
 import { LazyJourneyDns } from '../live/journey-dns.js'
 import { DomainLeg } from './domain-leg.js'
-import { JourneyLegName } from './journey-keys.js'
 import { InstallAndEnrolLeg } from './install-and-enrol-leg.js'
 import { PlaceHostedLeg } from './place-hosted-leg.js'
 import { PayLeg } from './pay-leg.js'
 import { DeployGraphsLeg } from './deploy-graphs-leg.js'
 import { PlexusLeg } from './plexus-leg.js'
-import { PendingLeg } from './pending-leg.js'
 import { EnvironmentSetupLeg } from './environment-setup-leg.js'
 import { RegisterLeg, type IUncleanedRuns } from './register-leg.js'
 import { TenantLeg } from './tenant-leg.js'
@@ -65,34 +63,36 @@ export class JourneyLegs
     public static For(path: JourneyPath, inputs: JourneyLegInputs): IJourneyLeg[]
     {
         const D = JourneyDependency
-        const N = JourneyLegName
         const config = inputs.Config
         const loginHost = new URL(config.CentralIssuer).host
         const cabinet = new CabinetPage(config.CabinetUrl, inputs.Waiter)
         const login = new CentralLoginPage(loginHost, inputs.Waiter)
         const session = new CustomerSession(inputs.Browser, cabinet, login, inputs.Identity, loginHost, inputs.Waiter)
         const hostedClusters = new HostedClusters(inputs.Runner, inputs.Starter, undefined, inputs.Abort)
+        const customerCluster = new CustomerCluster(inputs.Runner, config.CustomerCluster, inputs.Abort)
         const hive = path === JourneyPath.Hosted
             ? new PlaceHostedLeg(session, inputs.Runner, inputs.Waiter, inputs.Evidence, hostedClusters, inputs.Trust)
-            : new InstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), new CustomerCluster(inputs.Runner, config.CustomerCluster, inputs.Abort), inputs.Trust, inputs.Waiter, inputs.Evidence)
+            : new InstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), customerCluster, inputs.Trust, inputs.Waiter, inputs.Evidence)
         const engine = path === JourneyPath.Hosted
             ? new HostedEngineClusterSource(hostedClusters)
-            : new FixedEngineClusterSource(new CustomerCluster(inputs.Runner, config.CustomerCluster, inputs.Abort))
+            : new FixedEngineClusterSource(customerCluster)
         const hiveDependency = path === JourneyPath.Hosted ? D.HostedPlacement : D.CustomerCluster
         // The domain leg verifies a custom email domain; the Hosted (b) proof does not need it (the staff local
         // account needs no verified domain), so it is left off the Hosted path until its cabinet selectors are proven.
         const domain: IJourneyLeg[] = path === JourneyPath.Hosted
             ? []
             : [new DomainLeg(new CabinetDomainsPage(session, cabinet, inputs.Waiter), new LazyJourneyDns(config), inputs.Evidence)]
-        // Plexus and the graph check are the Hosted (b) proof; the other paths keep their places pending.
+        // Plexus (realm-native deploy) and the graph read-back run on every path. The customer idp advertises its realm
+        // on the console port (:28443, served by kind directly), so PlexusLeg carries that port in the issuer; the
+        // CustomerReachSource also exposes :443 on loopback as a safety net for a node process that assumes the bare port.
         const later: IJourneyLeg[] = path === JourneyPath.Hosted
             ? [
-                new PlexusLeg(engine, inputs.Identity, inputs.Executor, inputs.Evidence, hiveDependency, hostedClusters.Aliases, config.EdgeUrl, inputs.PlexusRepo),
+                new PlexusLeg(engine, inputs.Identity, inputs.Executor, inputs.Evidence, hiveDependency, hostedClusters.Aliases, config.EdgeUrl, inputs.PlexusRepo, undefined, inputs.Waiter.Clock),
                 new DeployGraphsLeg(inputs.Browser, engine, inputs.Trust, inputs.Waiter, inputs.Evidence, hiveDependency),
             ]
             : [
-                new PendingLeg(N.Plexus, [D.EntitlementDelivery, hiveDependency, D.PlexusRealmSignIn]),
-                new PendingLeg(N.DeployGraphs, [D.EntitlementDelivery, hiveDependency, D.PlexusRealmSignIn]),
+                new PlexusLeg(engine, inputs.Identity, inputs.Executor, inputs.Evidence, hiveDependency, undefined, config.EdgeUrl, inputs.PlexusRepo, new CustomerReachSource(customerCluster, inputs.Starter), inputs.Waiter.Clock, true),
+                new DeployGraphsLeg(inputs.Browser, engine, inputs.Trust, inputs.Waiter, inputs.Evidence, hiveDependency),
             ]
         return [
             new VisitLeg(inputs.Browser, new WebsitePage(config.WebsiteUrl, config.CabinetUrl), inputs.Evidence),

@@ -48,6 +48,18 @@ export interface IProcessStarter
     Start(program: string, argv: readonly string[], onExit: (code: number) => void): IRunningProcess
 }
 
+/** A privileged port-forward kept alive for a leg; stopped when the leg is done. */
+export interface IPrivilegedReach
+{
+    Stop(): Promise<void>
+}
+
+/** Starts a privileged reach (the :443 forward the Plexus main process needs); a fake in leg tests. */
+export interface IPrivilegedReachSource
+{
+    Start(): IPrivilegedReach
+}
+
 /** A node child process left running. */
 class NodeRunningProcess implements IRunningProcess
 {

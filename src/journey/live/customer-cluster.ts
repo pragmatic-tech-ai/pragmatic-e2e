@@ -1,6 +1,7 @@
 import { LegAbort } from '../waiter.js'
 import { AbortableRunner, ClusterArgs, EngineSecrets, OwnerSignIn, type IEngineCluster } from './engine-secrets.js'
-import type { IProcessRunner, ProcessResult } from './process-runner.js'
+import { ConsoleReach } from './hosted-cluster.js'
+import type { IPrivilegedReach, IPrivilegedReachSource, IProcessRunner, IProcessStarter, ProcessResult } from './process-runner.js'
 
 export { OwnerSignIn }
 
@@ -30,6 +31,14 @@ export class CustomerCluster implements IEngineCluster
     public static readonly ReadTimeoutMs = EngineSecrets.ReadTimeoutMs
     /** What Reset can take at most: uninstall, list, delete (160 s), inside ResetBudgetMs (180 s). */
     public static readonly ResetTimeoutsMs: readonly number[] = [CustomerCluster.StepTimeoutMs, CustomerCluster.ReadTimeoutMs, CustomerCluster.StepTimeoutMs]
+    public static readonly RestartDelayMs = 2000
+    private static readonly PortForward = 'port-forward'
+    private static readonly AddressFlag = '--address'
+    private static readonly Loopback = '127.0.0.1'
+    private static readonly IngressNamespace = 'ingress-nginx'
+    private static readonly IngressService = 'svc/ingress-nginx-controller'
+    /** The privileged mapping: the advertised :443 reachable on loopback for the Plexus node process (the customer ingress is otherwise published on :28443 only). */
+    private static readonly PrivilegedHttpsMapping = '443:443'
     private static readonly NoName = ''
     private static readonly UninstallFailed = 'helm uninstall failed with code '
     private static readonly InstallFailed = 'helm install failed with code '
@@ -39,7 +48,7 @@ export class CustomerCluster implements IEngineCluster
     private readonly runner: AbortableRunner
     private readonly secrets: EngineSecrets
 
-    public constructor(runner: IProcessRunner, private readonly clusterName: string, abort: LegAbort = new LegAbort())
+    public constructor(runner: IProcessRunner, private readonly clusterName: string, abort: LegAbort = new LegAbort(), private readonly restartDelayMs: number = CustomerCluster.RestartDelayMs)
     {
         this.runner = new AbortableRunner(runner, abort)
         this.secrets = new EngineSecrets(this.runner, this.Context)
@@ -110,8 +119,30 @@ export class CustomerCluster implements IEngineCluster
         return items.map(item => item.metadata?.name ?? C.NoName).filter(name => C.EngineNamespaces.test(name))
     }
 
+    /** Starts the privileged :443 port-forward to ingress-nginx and keeps it running until Stop. */
+    public StartPrivilegedReach(starter: IProcessStarter): ConsoleReach
+    {
+        const C = CustomerCluster
+        const A = ClusterArgs
+        const argv = [A.Context, this.Context, C.PortForward, A.NamespaceFlag, C.IngressNamespace, C.AddressFlag, C.Loopback, C.IngressService, C.PrivilegedHttpsMapping]
+        return new ConsoleReach(starter, C.Kubectl, argv, this.restartDelayMs)
+    }
+
     private Run(program: string, argv: readonly string[], timeoutMs: number): Promise<ProcessResult>
     {
         return this.runner.Run(program, argv, timeoutMs)
+    }
+}
+
+/** The customer cluster's privileged :443 forward as a reach source for the Plexus leg. */
+export class CustomerReachSource implements IPrivilegedReachSource
+{
+    public constructor(private readonly cluster: CustomerCluster, private readonly starter: IProcessStarter)
+    {
+    }
+
+    public Start(): IPrivilegedReach
+    {
+        return this.cluster.StartPrivilegedReach(this.starter)
     }
 }

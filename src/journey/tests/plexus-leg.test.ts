@@ -12,8 +12,8 @@ import { FixedEngineClusterSource } from '../live/engine-secrets.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { HostAliases } from '../live/hosted-cluster.js'
 import { JourneyIdentity } from '../live/journey-identity.js'
-import { ProcessResult, type IProcessExecutor, type IProcessRunner, type ProcessOptions } from '../live/process-runner.js'
-import { TempFolder, TestEvidence } from './journey-fakes.js'
+import { ProcessResult, type IPrivilegedReach, type IPrivilegedReachSource, type IProcessExecutor, type IProcessRunner, type ProcessOptions } from '../live/process-runner.js'
+import { FakeClock, TempFolder, TestEvidence } from './journey-fakes.js'
 
 const RunId = 'run-0001'
 const ConsoleHost = 'acme-ab2c.hives.pragmatic-tech.ai'
@@ -42,8 +42,42 @@ class FakeKubectl implements IProcessRunner
     }
 }
 
+class OrderLog
+{
+    public readonly Events: string[] = []
+}
+
+class FakeReach implements IPrivilegedReach
+{
+    public constructor(private readonly log: OrderLog)
+    {
+    }
+
+    public async Stop(): Promise<void>
+    {
+        this.log.Events.push('reach-stop')
+    }
+}
+
+class FakeReachSource implements IPrivilegedReachSource
+{
+    public constructor(private readonly log: OrderLog)
+    {
+    }
+
+    public Start(): IPrivilegedReach
+    {
+        this.log.Events.push('reach-start')
+        return new FakeReach(this.log)
+    }
+}
+
 class FakeExecutor implements IProcessExecutor
 {
+    public constructor(private readonly log: OrderLog = new OrderLog())
+    {
+    }
+
     public readonly Spawns: Array<{ Program: string, Argv: readonly string[], Options: ProcessOptions, CaText: string, IdpCaText: string, PasswordText: string }> = []
     public Code = 0
     public Stdout = 'ok'
@@ -55,6 +89,7 @@ class FakeExecutor implements IProcessExecutor
         const ca = opts.Env['PLEXUS_E2E_DESKTOP_CA_FILE']
         const idpCa = opts.Env['PLEXUS_E2E_IDP_CA_FILE']
         const pw = opts.Env['PLEXUS_E2E_OWNER_PASSWORD_FILE']
+        this.log.Events.push('spawn')
         this.Spawns.push({ Program: program, Argv: argv, Options: opts, CaText: ca !== undefined && existsSync(ca) ? readFileSync(ca, 'utf8') : '', IdpCaText: idpCa !== undefined && existsSync(idpCa) ? readFileSync(idpCa, 'utf8') : '', PasswordText: pw !== undefined && existsSync(pw) ? readFileSync(pw, 'utf8') : '' })
         return new ProcessResult(this.Code, this.Stdout, this.Stderr)
     }
@@ -80,7 +115,7 @@ class PlexusWorld
 
     public Leg(): PlexusLeg
     {
-        return new PlexusLeg(new FixedEngineClusterSource(new CustomerCluster(new FakeKubectl(), 'c')), this.Identity, this.Executor, this.Evidence.Evidence, JourneyDependency.HostedPlacement, new HostAliases(this.HostsFile), PlatformAddress, this.Repo)
+        return new PlexusLeg(new FixedEngineClusterSource(new CustomerCluster(new FakeKubectl(), 'c')), this.Identity, this.Executor, this.Evidence.Evidence, JourneyDependency.HostedPlacement, new HostAliases(this.HostsFile), PlatformAddress, this.Repo, undefined, new FakeClock())
     }
 
     public Dispose(): void
@@ -89,6 +124,66 @@ class PlexusWorld
         this.Hosts.Dispose()
     }
 }
+
+const CustomerConsoleHost = 'console-acme.localtest.me'
+const CustomerConsoleUrl = 'https://console-acme.localtest.me:28443/'
+const CustomerIdpHost = 'idp-acme.localtest.me'
+
+class CustomerPlexusWorld
+{
+    public readonly Evidence = new TestEvidence()
+    public readonly Log = new OrderLog()
+    public readonly Executor = new FakeExecutor(this.Log)
+    public readonly Clock = new FakeClock()
+    public readonly Identity = new JourneyIdentity(JourneyPath.Enrolled, 'pragmatic-lab.com', Seed)
+    public readonly Context = new JourneyContext(RunId, JourneyPath.Enrolled)
+
+    public constructor()
+    {
+        this.Context.Set(JourneyKeys.ConsoleHost, CustomerConsoleHost)
+        this.Context.Set(JourneyKeys.ConsoleUrl, CustomerConsoleUrl)
+        this.Context.Set(JourneyKeys.IdpHost, CustomerIdpHost)
+        this.Context.Set(JourneyKeys.Tenant, Tenant)
+    }
+
+    public Leg(): PlexusLeg
+    {
+        return new PlexusLeg(new FixedEngineClusterSource(new CustomerCluster(new FakeKubectl(), 'c')), this.Identity, this.Executor, this.Evidence.Evidence, JourneyDependency.CustomerCluster, undefined, PlatformAddress, '/repos/plexus', new FakeReachSource(this.Log), this.Clock, true)
+    }
+
+    public Dispose(): void
+    {
+        this.Evidence.Folder.Dispose()
+    }
+}
+
+describe('PlexusLeg on the customer path', () =>
+{
+    it('holds the 443 reach around the spec, warms it up, writes no hosts file and keeps the customer env', async () =>
+    {
+        const w = new CustomerPlexusWorld()
+        await w.Leg().Run(w.Context)
+        assert.deepEqual(w.Log.Events, ['reach-start', 'spawn', 'reach-stop'])
+        assert.equal(w.Clock.Slept, 3000, 'the reach warms up before the spec')
+        const env = w.Executor.Spawns[0].Options.Env
+        const target = '127.0.0.1:28443'
+        assert.equal(env['PLEXUS_E2E_IDP_RESOLVER_RULES'], 'MAP ' + CustomerConsoleHost + ' ' + target + ',MAP ' + CustomerIdpHost + ' ' + target + ',MAP journey.' + CustomerConsoleHost + ' ' + target)
+        assert.equal(env['PLEXUS_E2E_REALM_ISSUER'], 'https://' + CustomerIdpHost + ':28443/realms/' + Tenant)
+        assert.equal(env['PLEXUS_JOURNEY_CONSOLE_ADDRESS'], CustomerConsoleUrl)
+        assert.equal(w.Context.Get(JourneyKeys.PlexusState), JourneyState.PlexusSignedIn)
+        w.Dispose()
+    })
+
+    it('stops the reach when the spec exits non-zero', async () =>
+    {
+        const w = new CustomerPlexusWorld()
+        w.Executor.Code = 1
+        await assert.rejects(() => w.Leg().Run(w.Context), /failed with code 1/)
+        assert.deepEqual(w.Log.Events, ['reach-start', 'spawn', 'reach-stop'])
+        assert.equal(w.Context.Get(JourneyKeys.PlexusState), undefined)
+        w.Dispose()
+    })
+})
 
 describe('PlexusLeg', () =>
 {

@@ -3,7 +3,7 @@ import type { JourneyContext } from '../journey-context.js'
 import { JourneyKeys } from '../legs/journey-keys.js'
 import { LegAbort } from '../waiter.js'
 import { AbortableRunner, ClusterArgs, EngineSecrets, type IEngineCluster, type IEngineClusterSource, type OwnerSignIn } from './engine-secrets.js'
-import type { IProcessRunner, IProcessStarter, IRunningProcess } from './process-runner.js'
+import type { IPrivilegedReach, IProcessRunner, IProcessStarter, IRunningProcess } from './process-runner.js'
 
 /**
  * `127.0.0.1 <host>` lines in a hosts file (WSL's /etc/hosts, the journey runs as root there), each ending in a marker
@@ -67,7 +67,7 @@ export class HostAliases
  * A kubectl port-forward kept alive: started at once, restarted (after a pause, a bounded number of times) when it exits
  * while nobody has stopped it, and stopped for good by Stop.
  */
-export class ConsoleReach
+export class ConsoleReach implements IPrivilegedReach
 {
     public static readonly MaxRestarts = 30
     private current: IRunningProcess | undefined
