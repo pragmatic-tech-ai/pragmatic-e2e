@@ -30,22 +30,27 @@ export class DomainLeg implements IJourneyLeg
     private static readonly Count = ': '
     private static readonly Stays = '; the verified domain stays under its journey client: the customer API has no domain removal'
     private static readonly NothingWritten = 'no TXT record was written'
+    private static readonly PathSeparator = '-'
 
     public constructor(private readonly domains: CabinetDomainsPage, private readonly dns: IJourneyDns, private readonly evidence: Evidence)
     {
     }
 
-    /** The run's own domain: `<run id>.journey.pragmatic-lab.com`. */
-    public static DomainFor(runId: string): string
+    /**
+     * The path's own domain: `<run id>-<path>.journey.pragmatic-lab.com`. The path is part of the name because a verified
+     * domain cannot be removed (the customer API has no domain removal) and is claimed by exactly one tenant, so two paths
+     * in one run (enrolled, delegated) must not request the same domain or the second is refused "already verified".
+     */
+    public static DomainFor(runId: string, path: string): string
     {
-        return runId.toLowerCase() + DomainLeg.Subdomain
+        return runId.toLowerCase() + DomainLeg.PathSeparator + path + DomainLeg.Subdomain
     }
 
     public async Run(context: JourneyContext): Promise<void>
     {
         const T = DomainLeg
         const clientName = context.Require(JourneyKeys.ClientName)
-        const domain = T.DomainFor(context.RunId)
+        const domain = T.DomainFor(context.RunId, context.Path)
         // Recorded before anything is written, so a killed run's clean names the domain.
         context.Set(JourneyKeys.Domain, domain)
         const page = await this.domains.Open(clientName)

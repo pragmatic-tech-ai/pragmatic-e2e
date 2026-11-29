@@ -17,7 +17,7 @@ import { FakeBrowser, FakeClock, TestEvidence } from './journey-fakes.js'
 const Cabinet = 'https://cabinet.example'
 const RunId = 'run-0001'
 const ClientName = 'journey-run-0001'
-const Domain = 'run-0001.journey.pragmatic-lab.com'
+const Domain = 'run-0001-enrolled.journey.pragmatic-lab.com'
 const TxtName = '_pragmatic-verification.' + Domain
 const TxtValue = 'pragmatic-domain-verification=abc123'
 
@@ -204,6 +204,6 @@ describe('DomainLeg', () =>
 
     it('names the run\'s domain under the journey subdomain, in lower case', () =>
     {
-        assert.equal(DomainLeg.DomainFor('Run-0001'), Domain)
+        assert.equal(DomainLeg.DomainFor('Run-0001', 'enrolled'), Domain)
     })
 })
