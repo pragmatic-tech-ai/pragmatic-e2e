@@ -22,6 +22,7 @@ export class EngineConsolePage
     public static readonly EnrolledLevel = 'Enrolled'
     public static readonly DelegatedLevel = 'Delegated'
     public static readonly AddressSuffix = ' (your own domain)'
+    public static readonly RelayedAddressSuffix = ' (a Pragmatic hive subdomain, relayed (private cluster))'
     public static readonly ChangesButton = 'Changes from Pragmatic'
     public static readonly ApprovalsTitle = 'Approvals'
     public static readonly ConnectedPattern = /connected to Pragmatic as hive (hv[a-z2-7]{10}) \((enrolled|delegated)\)/
@@ -100,7 +101,7 @@ export class EngineConsolePage
     }
 
     /** "Connection status" → code, level, Connect; answers the hive id the console shows connected. */
-    public async Connect(page: IJourneyPage, code: string, delegated: boolean): Promise<string>
+    public async Connect(page: IJourneyPage, code: string, delegated: boolean, addressSuffix: string = EngineConsolePage.AddressSuffix): Promise<string>
     {
         const E = EngineConsolePage
         let filled = false
@@ -120,7 +121,7 @@ export class EngineConsolePage
                     await page.ClickText(E.EnrolledLevel)
                     await page.ClickText(E.DelegatedLevel)
                 }
-                await page.ClickTextNear(E.ConnectButton, this.consoleHost + E.AddressSuffix)
+                await page.ClickTextNear(E.ConnectButton, this.consoleHost + addressSuffix)
                 filled = true
             }
             else if (!filled && await page.HasText(E.OverviewConnection))

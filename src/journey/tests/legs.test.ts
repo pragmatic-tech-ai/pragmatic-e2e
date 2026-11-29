@@ -766,6 +766,18 @@ describe('JourneyLegs', () =>
         emailDomain: 'pragmatic-lab.com', journeyDnsSubdomain: 'journey.pragmatic-lab.com', customerCluster: 'pragmatic-customer', liveDependencies: ['cabinet'],
     }
 
+    it('builds the relayed path: the cabinet legs, the relayed install and enrolment, then its proof', () =>
+    {
+        const s = new Scenario()
+        const config = JourneyConfig.FromDocument(document, {}, '/repo')
+        const inputs = new JourneyLegInputs(config, s.Browser, s.Identity, undefined, s.Uncleaned, s.Waiter, s.Evidence.Evidence)
+        const N = JourneyLegName
+        const legs = JourneyLegs.For(JourneyPath.Relayed, inputs)
+        assert.deepEqual(legs.map(l => l.Name), [N.Visit, N.Register, N.Pay, N.Tenant, N.RelayedInstallAndEnrol, N.RelayedProof])
+        assert.ok(legs[5].Dependencies.includes(JourneyDependency.CustomerCluster))
+        s.Evidence.Folder.Dispose()
+    })
+
     it('orders the legs per path: the customer-cluster paths enrol, the Hosted path places', () =>
     {
         const s = new Scenario()

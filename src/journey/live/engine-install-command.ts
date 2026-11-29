@@ -38,6 +38,10 @@ export class EngineInstallCommand
     private static readonly ConsoleHostSetting = 'console.host='
     private static readonly ConsolePortSetting = 'console.port='
     private static readonly SelfSignedSetting = 'tls.mode=self-signed'
+    private static readonly LevelSetting = 'level=connected'
+    private static readonly NotHostedSetting = 'hosted=false'
+    private static readonly RelayedAddressSetting = 'console.address=relayed-hive-subdomain'
+    private static readonly AcmeDirectorySetting = 'agent.acmeDirectory='
     private static readonly Scheme = 'https://'
     private static readonly PortSeparator = ':'
     private static readonly Root = '/'
@@ -92,6 +96,30 @@ export class EngineInstallCommand
             E.SetFlag, E.TenantSetting + this.Tenant,
             E.SetFlag, E.ConsoleHostSetting + this.ConsoleHost,
             E.SetFlag, E.ConsolePortSetting + E.ConsolePort,
+            E.SetFlag, E.SelfSignedSetting,
+            E.WaitFlag, E.TimeoutFlag, E.WaitTimeout,
+        ]
+    }
+
+    /**
+     * helm's argument vector for a customer relayed-hive-subdomain hive: the command's chart, version, namespace and
+     * tenant, but the console host is the proposed relayed subdomain and no TLS Secret is named. The hive agent orders
+     * the public certificate by ACME into `<host>-tls` and the tunnel carries all console traffic; tls.mode is
+     * self-signed so the bootstrap still mints the in-cluster development CA the chart requires (the host agent installs
+     * a Hosted relayed hive the same way).
+     */
+    public RelayedArgv(kubeContext: string, consoleHost: string, acmeDirectory: string): string[]
+    {
+        const E = EngineInstallCommand
+        return [
+            E.KubeContextFlag, kubeContext, E.InstallVerb, E.Release, E.Chart, E.VersionFlag, this.Version,
+            E.NamespaceFlag, E.Namespace, E.CreateNamespaceFlag,
+            E.SetFlag, E.LevelSetting,
+            E.SetFlag, E.NotHostedSetting,
+            E.SetFlag, E.TenantSetting + this.Tenant,
+            E.SetFlag, E.ConsoleHostSetting + consoleHost,
+            E.SetFlag, E.RelayedAddressSetting,
+            E.SetFlag, E.AcmeDirectorySetting + acmeDirectory,
             E.SetFlag, E.SelfSignedSetting,
             E.WaitFlag, E.TimeoutFlag, E.WaitTimeout,
         ]

@@ -310,12 +310,14 @@ export class FakeBrowser implements IJourneyBrowser, ILegSupervisor
 
     /** The pins the leg asked the console's browser to accept. */
     public readonly ConsolePins: string[][] = []
+    public readonly ConsoleRules: (string | undefined)[] = []
     public ScreenshotsHidden = false
     public Captures = 0
 
-    public async ConsolePage(trustedSpki: readonly string[]): Promise<IJourneyPage>
+    public async ConsolePage(trustedSpki: readonly string[], resolverRules?: string): Promise<IJourneyPage>
     {
         this.ConsolePins.push([...trustedSpki])
+        this.ConsoleRules.push(resolverRules)
         return this.Console
     }
 

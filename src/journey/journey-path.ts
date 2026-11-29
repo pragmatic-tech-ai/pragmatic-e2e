@@ -1,15 +1,18 @@
-/** The three hive paths a journey proves; each runs as its own customer (dev-kit plan 2026-11-20-f-journey-tests.md). */
+/** The hive paths a journey proves; each runs as its own customer (dev-kit plan 2026-11-20-f-journey-tests.md). */
 export enum JourneyPath
 {
     Enrolled = 'enrolled',
     Delegated = 'delegated',
     Hosted = 'hosted',
+    Relayed = 'relayed',
 }
 
 /** Parses the `--paths` list; refuses an unknown or repeated path by name. */
 export class JourneyPaths
 {
-    public static readonly All: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted]
+    public static readonly All: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted, JourneyPath.Relayed]
+    /** What a bare `journey` runs: the relayed path is named with `--paths relayed` (it needs the live frontdoor). */
+    public static readonly Default: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted]
     private static readonly Separator = ','
     private static readonly UnknownPath = 'unknown journey path: '
     private static readonly RepeatedPath = 'journey path named twice: '

@@ -1,6 +1,6 @@
 // The journey command (dev-kit plan 2026-11-20-f-journey-tests.md), run on the hive laptop in WSL:
 //
-//   npm run journey -- [run] [--paths enrolled,delegated,hosted]   a new run: every path, legs in order, then clean
+//   npm run journey -- [run] [--paths enrolled,delegated,hosted,relayed]   a new run: the default paths (not relayed), legs in order, then clean
 //   npm run journey -- resume <run id>                             continue a killed run's unfinished paths, then clean
 //   npm run journey:clean -- <run id>                              clean a killed run's started legs (newest first)
 //
@@ -19,7 +19,7 @@ import { JourneyMode, JourneyRun } from '../journey/journey-run.js'
 export class JourneyCommand
 {
     private static readonly PathsFlag = '--paths'
-    private static readonly Usage = 'usage: journey [run] [--paths enrolled,delegated,hosted] | journey resume <run id> | journey clean <run id>'
+    private static readonly Usage = 'usage: journey [run] [--paths enrolled,delegated,hosted,relayed] | journey resume <run id> | journey clean <run id>'
     private static readonly RunFolder = 'run folder: '
     private static readonly NothingToDo = 'the run has no unfinished path to resume and no path to clean: '
     private static readonly Failed = 'journey failed: '
@@ -72,7 +72,7 @@ export class JourneyCommand
         {
             args.shift()
         }
-        let paths: JourneyPath[] = [...JourneyPaths.All]
+        let paths: JourneyPath[] = [...JourneyPaths.Default]
         while (args.length > 0)
         {
             const flag = args.shift()

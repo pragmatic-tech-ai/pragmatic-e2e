@@ -60,6 +60,8 @@ export enum JourneyLegName
     Tenant = 'tenant',
     InstallAndEnrol = 'install-and-enrol',
     PlaceHosted = 'place-hosted',
+    RelayedInstallAndEnrol = 'relayed-install-and-enrol',
+    RelayedProof = 'relayed-proof',
     Domain = 'domain',
     EnvironmentSetup = 'environment-setup',
     Plexus = 'plexus',

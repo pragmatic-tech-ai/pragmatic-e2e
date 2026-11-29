@@ -21,6 +21,10 @@ import type { JourneyIdentity } from '../live/journey-identity.js'
 import { NodeProcessRunner, type IProcessExecutor, type IProcessRunner, type IProcessStarter } from '../live/process-runner.js'
 import { LegAbort, type Waiter } from '../waiter.js'
 import { LazyJourneyDns } from '../live/journey-dns.js'
+import { RelayedConsoleTrust } from '../live/relayed-console-trust.js'
+import { NodeRelayedNetwork, type IRelayedNetwork } from '../live/relayed-network.js'
+import { RelayedInstallAndEnrolLeg } from './relayed-install-and-enrol-leg.js'
+import { RelayedProofLeg } from './relayed-proof-leg.js'
 import { DomainLeg } from './domain-leg.js'
 import { InstallAndEnrolLeg } from './install-and-enrol-leg.js'
 import { PlaceHostedLeg } from './place-hosted-leg.js'
@@ -48,7 +52,8 @@ export class JourneyLegInputs
         public readonly Trust: IConsoleTrust = new ConsoleTrust(),
         public readonly Starter: IProcessStarter = new NodeProcessRunner(),
         public readonly Executor: IProcessExecutor = new NodeProcessRunner(),
-        public readonly PlexusRepo: string | undefined = process.env.PRAGMATIC_PLEXUS_REPO)
+        public readonly PlexusRepo: string | undefined = process.env.PRAGMATIC_PLEXUS_REPO,
+        public readonly Network: IRelayedNetwork = new NodeRelayedNetwork())
     {
     }
 }
@@ -70,6 +75,19 @@ export class JourneyLegs
         const session = new CustomerSession(inputs.Browser, cabinet, login, inputs.Identity, loginHost, inputs.Waiter)
         const hostedClusters = new HostedClusters(inputs.Runner, inputs.Starter, undefined, inputs.Abort)
         const customerCluster = new CustomerCluster(inputs.Runner, config.CustomerCluster, inputs.Abort)
+        if (path === JourneyPath.Relayed)
+        {
+            // A customer relayed-hive-subdomain hive: enrol, then prove the public name, the tunnel and its recovery. The
+            // frontdoor's addresses are the edge host's (the agent channel and the hive subdomains share the frontdoor).
+            return [
+                new VisitLeg(inputs.Browser, new WebsitePage(config.WebsiteUrl, config.CabinetUrl), inputs.Evidence),
+                new RegisterLeg(session, cabinet, login, new CentralAccount(config.CentralIssuer), inputs.Identity, inputs.CampaignCode, inputs.Uncleaned, inputs.Waiter, inputs.Evidence),
+                new PayLeg(session, cabinet, new PaddleCheckout(inputs.Waiter), inputs.Identity, config.PlanName, inputs.Waiter, inputs.Evidence),
+                new TenantLeg(new CabinetTenantsPage(session, cabinet, inputs.Waiter), inputs.Evidence),
+                new RelayedInstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), customerCluster, new RelayedConsoleTrust(), inputs.Waiter, inputs.Evidence),
+                new RelayedProofLeg(customerCluster, inputs.Network, new URL(config.EdgeUrl).hostname, inputs.Waiter, inputs.Evidence),
+            ]
+        }
         const hive = path === JourneyPath.Hosted
             ? new PlaceHostedLeg(session, inputs.Runner, inputs.Waiter, inputs.Evidence, hostedClusters, inputs.Trust)
             : new InstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), customerCluster, inputs.Trust, inputs.Waiter, inputs.Evidence)

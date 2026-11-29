@@ -39,11 +39,18 @@ export class CustomerCluster implements IEngineCluster
     private static readonly IngressService = 'svc/ingress-nginx-controller'
     /** The privileged mapping: the advertised :443 reachable on loopback for the Plexus node process (the customer ingress is otherwise published on :28443 only). */
     private static readonly PrivilegedHttpsMapping = '443:443'
+    private static readonly AgentSelector = 'app.kubernetes.io/component=pragmatic-hive-agent'
+    private static readonly SelectorFlag = '-l'
+    private static readonly PodsKind = 'pods'
+    private static readonly PodKind = 'pod'
+    private static readonly ForceFlags: readonly string[] = ['--grace-period=0', '--force', '--wait=false']
     private static readonly NoName = ''
     private static readonly UninstallFailed = 'helm uninstall failed with code '
     private static readonly InstallFailed = 'helm install failed with code '
     private static readonly DeleteFailed = 'deleting the engine namespaces failed with code '
     private static readonly ListFailed = 'listing the namespaces failed with code '
+    private static readonly PodsFailed = 'listing the hive agent pods failed with code '
+    private static readonly KillFailed = 'deleting the hive agent pod failed with code '
 
     private readonly runner: AbortableRunner
     private readonly secrets: EngineSecrets
@@ -117,6 +124,34 @@ export class CustomerCluster implements IEngineCluster
         }
         const items = (JSON.parse(listed.Stdout) as { items?: { metadata?: { name?: string } }[] }).items ?? []
         return items.map(item => item.metadata?.name ?? C.NoName).filter(name => C.EngineNamespaces.test(name))
+    }
+
+    /** The hive agent pods in `pragmatic-system` now (their names). */
+    public async AgentPods(): Promise<string[]>
+    {
+        const C = CustomerCluster
+        const A = ClusterArgs
+        const listed = await this.Run(C.Kubectl, [A.Context, this.Context, A.Get, C.PodsKind, A.NamespaceFlag, C.SystemNamespace, C.SelectorFlag, C.AgentSelector, A.Output, A.Json], C.ReadTimeoutMs)
+        if (!listed.Ok)
+        {
+            throw new Error(C.PodsFailed + listed.Code)
+        }
+        const items = (JSON.parse(listed.Stdout) as { items?: { metadata?: { name?: string } }[] }).items ?? []
+        return items.map(item => item.metadata?.name ?? C.NoName).filter(name => name.length > 0)
+    }
+
+    /** Deletes the hive agent pod at once (no grace); answers the names it deleted. The Deployment starts another. */
+    public async KillAgentPods(): Promise<string[]>
+    {
+        const C = CustomerCluster
+        const A = ClusterArgs
+        const names = await this.AgentPods()
+        const deleted = await this.Run(C.Kubectl, [A.Context, this.Context, A.Delete, C.PodKind, A.NamespaceFlag, C.SystemNamespace, C.SelectorFlag, C.AgentSelector, ...C.ForceFlags], C.StepTimeoutMs)
+        if (!deleted.Ok)
+        {
+            throw new Error(C.KillFailed + deleted.Code)
+        }
+        return names
     }
 
     /** Starts the privileged :443 port-forward to ingress-nginx and keeps it running until Stop. */
