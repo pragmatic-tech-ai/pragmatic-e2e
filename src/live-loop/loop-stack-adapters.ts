@@ -7,7 +7,7 @@ import { type PromotionResultDto, type EnvType, type Template, EnvironmentWorklo
 import { type IExecFile, NodeExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import type { LiveLoopStackDescriptor } from './live-loop-stack.js'
 import type { ILoopComposition, ILoopDatabase, ILoopEnvironments, ILoopGraphs, ILoopReach, LoopEnvironment } from './loop-orchestrator.js'
-import { type ApiAnswer, type IOperatorApi, OperatorApiClient } from './operator-api-client.js'
+import { type ApiAnswer } from './operator-api-client.js'
 import { ProcessTree } from './process-tree.js'
 import { TenantOwnerSession } from './tenant-owner-session.js'
 
@@ -131,11 +131,10 @@ export class TenantApiLoopEnvironments implements ILoopEnvironments
     }
 }
 
-/** The owner creates the dev graph (tenant API); the operator promotes it (operator API). */
+/** The owner creates the dev graph and promotes it, both over the hive's tenant API (C5.3: the hosted path, never the platform operator). */
 export class StackLoopGraphs implements ILoopGraphs
 {
     private static readonly TenantEnvironmentsPath = '/tenant-api/environments'
-    private static readonly OperatorEnvironmentsPath = '/api/environments'
     private static readonly GraphsSegment = '/graphs'
     private static readonly PromoteSegment = '/promote'
     private static readonly MethodPost = 'POST'
@@ -143,7 +142,7 @@ export class StackLoopGraphs implements ILoopGraphs
     private static readonly OpPromote = 'promote'
     private static readonly MissingBody = ' answered without a body'
 
-    public constructor(private readonly owner: ILoopApi, private readonly operator: ILoopApi)
+    public constructor(private readonly owner: ILoopApi)
     {
     }
 
@@ -157,8 +156,8 @@ export class StackLoopGraphs implements ILoopGraphs
     public async Promote(sourceEnv: string, graphName: string, targetEnv: string): Promise<PromotionResultDto>
     {
         const G = StackLoopGraphs
-        const path = G.OperatorEnvironmentsPath + '/' + encodeURIComponent(sourceEnv) + G.GraphsSegment + '/' + encodeURIComponent(graphName) + G.PromoteSegment
-        const answer = LoopApiAnswers.Require(await this.operator.Call(G.MethodPost, path, { targetEnv }), G.OpPromote)
+        const path = G.TenantEnvironmentsPath + '/' + encodeURIComponent(sourceEnv) + G.GraphsSegment + '/' + encodeURIComponent(graphName) + G.PromoteSegment
+        const answer = LoopApiAnswers.Require(await this.owner.Call(G.MethodPost, path, { targetEnv }), G.OpPromote)
         if (answer.body === undefined)
         {
             throw new Error(G.OpPromote + G.MissingBody)
@@ -370,24 +369,7 @@ export class LazyOwnerApi implements ILoopApi
     }
 }
 
-/** The operator API, signed in on first use. */
-export class LazyOperatorApi implements ILoopApi
-{
-    private login: Promise<void> | undefined
-
-    public constructor(private readonly api: IOperatorApi, private readonly email: string, private readonly password: string)
-    {
-    }
-
-    public async Call(method: string, path: string, body?: unknown): Promise<ApiAnswer>
-    {
-        this.login ??= this.api.Login(this.email, this.password)
-        await this.login
-        return this.api.Call(method, path, body)
-    }
-}
-
-/** The orchestrator's adapters over a running stack (stack.json): owner and operator sessions, kubectl database and reach. */
+/** The orchestrator's adapters over a running stack (stack.json): the owner session, kubectl database and reach. */
 export class LoopStackComposition implements ILoopComposition
 {
     private static readonly Utf8 = 'utf8'
@@ -406,12 +388,12 @@ export class LoopStackComposition implements ILoopComposition
     {
         const C = LoopStackComposition
         const ownerPassword = readFileSync(stack.ownerPasswordFile, C.Utf8)
+        // The operator password is still kept in the redaction set (stack.json carries it) though the loop no longer calls the operator.
         const operatorPassword = readFileSync(stack.operatorPasswordFile, C.Utf8)
         const owner = new LazyOwnerApi(stack.tenantPlaneOrigin, stack.ownerEmail, ownerPassword)
-        const operator = new LazyOperatorApi(new OperatorApiClient(stack.platformAddress), stack.operatorEmail, operatorPassword)
         return new LoopStackComposition(
             new TenantApiLoopEnvironments(owner),
-            new StackLoopGraphs(owner, operator),
+            new StackLoopGraphs(owner),
             new KubectlLoopDatabase(stack.kubeContext),
             new PortForwardLoopReach(stack.kubeContext, dirname(stack.ownerPasswordFile)),
             owner,

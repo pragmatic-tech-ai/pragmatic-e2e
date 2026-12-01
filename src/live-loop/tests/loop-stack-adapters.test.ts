@@ -52,15 +52,18 @@ test('TenantApiLoopEnvironments.Delete answers false for an absent environment a
     await assert.rejects(new TenantApiLoopEnvironments(new RecordingApi(() => ({ status: 500, body: undefined }))).Delete('loop-dev'))
 })
 
-test('StackLoopGraphs creates the graph as the owner and promotes as the operator', async () =>
+test('StackLoopGraphs creates the graph and promotes it, both as the owner over the hive tenant API', async () =>
 {
-    const owner = new RecordingApi(() => ({ status: 201, body: {} }))
-    const operator = new RecordingApi(() => ({ status: 200, body: { graphName: 'g', packageCount: 2, targetEnv: 'loop-rt' } }))
-    const graphs = new StackLoopGraphs(owner, operator)
+    const owner = new RecordingApi((_method, path) => path.endsWith('/promote')
+        ? { status: 200, body: { graphName: 'g', packageCount: 2, targetEnv: 'loop-rt' } }
+        : { status: 201, body: {} })
+    const graphs = new StackLoopGraphs(owner)
     await graphs.Create('loop-dev', 'g', 'd')
     assert.deepEqual(await graphs.Promote('loop-dev', 'g', 'loop-rt'), { graphName: 'g', packageCount: 2, targetEnv: 'loop-rt' })
-    assert.deepEqual(owner.calls, [{ method: 'POST', path: '/tenant-api/environments/loop-dev/graphs', body: { name: 'g', description: 'd' } }])
-    assert.deepEqual(operator.calls, [{ method: 'POST', path: '/api/environments/loop-dev/graphs/g/promote', body: { targetEnv: 'loop-rt' } }])
+    assert.deepEqual(owner.calls, [
+        { method: 'POST', path: '/tenant-api/environments/loop-dev/graphs', body: { name: 'g', description: 'd' } },
+        { method: 'POST', path: '/tenant-api/environments/loop-dev/graphs/g/promote', body: { targetEnv: 'loop-rt' } },
+    ])
 })
 
 test('KubectlLoopDatabase runs psql in the env database pod with the SQL as an argument and reads the last command tag', async () =>
