@@ -329,7 +329,7 @@ describe('DevHost.Start', () =>
         assert.ok(fx.Runtime.Secrets.has('customer-api-secret'))
         assert.equal(env.PRAGMATIC_ADMIN_SEALING_KEY_FILE, join(DevHostFx.StackDir, 'platform-sealing-key'))
         assert.match(String(fx.Runtime.Secrets.get('platform-sealing-key')), /^-----BEGIN PRIVATE KEY-----/, 'an X25519 PKCS#8 key, so hosts can enrol')
-        assert.equal(env.PRAGMATIC_AGENT_CHANNEL_URL, 'https://localhost:7003', 'the https channel turns the signed agent exchange on')
+        assert.equal(env.PRAGMATIC_AGENT_CHANNEL_URL, 'https://host.docker.internal:7003', 'the advertised https channel (pod- and host-reachable) turns the signed agent exchange on')
         const settings = fx.Runtime.Specs.flatMap(spec => Object.entries(spec.Env).filter(([name]) => name.startsWith('PRAGMATIC_ADMIN_CENTRAL') || name.startsWith('PRAGMATIC_HOST_') || name === 'PRAGMATIC_EDGE_ADMIN_URL'))
         assert.ok(settings.length > 0)
         assert.ok(settings.every(([, value]) => !String(value).includes('pragmatic-tech.ai')), 'no setting the stack makes names a platform host')

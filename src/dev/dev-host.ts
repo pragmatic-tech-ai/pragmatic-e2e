@@ -289,7 +289,9 @@ export class DevHostServices
                 PRAGMATIC_ADMIN_OIDC_CA_BUNDLE: central.CaFile,
                 PRAGMATIC_AGENT_CHANNEL_PORT: String(N.AgentChannelPort),
                 // The https address engines and host agents reach the edge at: it turns the signed agent exchange on.
-                PRAGMATIC_AGENT_CHANNEL_URL: N.ChannelUrl,
+                // Advertised to agents as the channel to use after enrolment; must be reachable from a placed hive's pods
+                // (host.docker.internal → the kind gateway in the cluster's CoreDNS) and from the host agent (→ 127.0.0.1). C5.3.
+                PRAGMATIC_AGENT_CHANNEL_URL: N.HiveChannelUrl,
             },
             Ready: { Kind: DevHostReadyKind.Http, Url: N.OperatorBase + N.PingPath },
         }
