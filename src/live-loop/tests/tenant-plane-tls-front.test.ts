@@ -52,7 +52,7 @@ describe('TenantPlaneTlsFront', () =>
         const files = DevCa.EnsureAt(dir, 'e2e.lvh.me')
         ca = readFileSync(files.caFile)
         const targetPort = await target.Listen()
-        front = new TenantPlaneTlsFront({ listenPort: 0, targetPort, certFile: files.certFile, keyFile: files.keyFile })
+        front = new TenantPlaneTlsFront({ listenPort: 0, listenHost: "127.0.0.1", targetPort, certFile: files.certFile, keyFile: files.keyFile })
         port = await front.Start()
     })
 
@@ -135,7 +135,7 @@ describe('TenantPlaneTlsFront', () =>
     it('answers 502 when the tenant plane is down', async () =>
     {
         const files = DevCa.EnsureAt(dir, 'e2e.lvh.me')
-        const dead = new TenantPlaneTlsFront({ listenPort: 0, targetPort: 1, certFile: files.certFile, keyFile: files.keyFile })
+        const dead = new TenantPlaneTlsFront({ listenPort: 0, listenHost: "127.0.0.1", targetPort: 1, certFile: files.certFile, keyFile: files.keyFile })
         const deadPort = await dead.Start()
         try
         {
@@ -163,7 +163,7 @@ describe('TenantPlaneTlsFront', () =>
             PRAGMATIC_E2E_TLS_FRONT_PORT: '7443', PRAGMATIC_E2E_TLS_FRONT_TARGET_PORT: '7100',
             PRAGMATIC_E2E_TLS_FRONT_CERT_FILE: '/s/server.crt', PRAGMATIC_E2E_TLS_FRONT_KEY_FILE: '/s/server.key',
         })
-        assert.deepEqual(options, { listenPort: 7443, targetPort: 7100, certFile: '/s/server.crt', keyFile: '/s/server.key' })
+        assert.deepEqual(options, { listenPort: 7443, listenHost: "127.0.0.1", targetPort: 7100, certFile: "/s/server.crt", keyFile: "/s/server.key" })
         assert.throws(() => TenantPlaneTlsFront.OptionsOf({ PRAGMATIC_E2E_TLS_FRONT_PORT: '7443' }), /PRAGMATIC_E2E_TLS_FRONT_TARGET_PORT/)
     })
 })

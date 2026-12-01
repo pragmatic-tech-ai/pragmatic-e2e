@@ -52,6 +52,7 @@ class FakeHostAgentClient implements IHostAgentClient
 class FakeKind implements IKindRunner
 {
     public readonly Deleted: string[] = []
+    public readonly Mapped: Array<{ cluster: string; hostname: string }> = []
 
     public constructor(public Clusters: string[])
     {
@@ -66,6 +67,11 @@ class FakeKind implements IKindRunner
     {
         this.Deleted.push(name)
         this.Clusters = this.Clusters.filter(cluster => cluster !== name)
+    }
+
+    public async MapHostToGateway(cluster: string, hostname: string): Promise<void>
+    {
+        this.Mapped.push({ cluster, hostname })
     }
 }
 
@@ -153,9 +159,9 @@ class FakeRuntime implements IDevHostRuntime
         return join(DevHostFx.StackDir, name)
     }
 
-    public EnsureTlsMaterial(name: string, host: string): TlsMaterial
+    public EnsureTlsMaterial(name: string, hosts: readonly string[]): TlsMaterial
     {
-        this.events.push(DevHostFx.TlsPrefix + name + ' ' + host)
+        this.events.push(DevHostFx.TlsPrefix + name + ' ' + hosts.join(','))
         return { CertFile: join(DevHostFx.StackDir, name, 'c.crt'), KeyFile: join(DevHostFx.StackDir, name, 'c.key'), CaFile: join(DevHostFx.StackDir, name, 'ca.crt') }
     }
 }
@@ -367,6 +373,14 @@ describe('DevHostHandle.PlaceHive', () =>
         await handle.PlaceHive('acme')
         assert.equal(fx.Releases.Refreshes, 1)
         assert.ok(fx.Events.indexOf(DevHostFx.RefreshEvent) < fx.Events.indexOf(DevHostFx.StartEvent), 'the catalogue is refreshed before the placement is requested (the scheduler offers no release otherwise)')
+    })
+
+    it('maps the pod-reachable channel host in the placement cluster once it appears', async () =>
+    {
+        const fx = new DevHostFx([[DevHostFx.Reported]], [[], [DevHostFx.Pending], [DevHostFx.Healthy]])
+        const handle = await fx.Host().Start()
+        await handle.PlaceHive('acme')
+        assert.deepEqual(fx.Kind.Mapped, [{ cluster: DevHostFx.ClusterPrefix + DevHostFx.Placement, hostname: DevHostNames.PodReachableChannelHost }], 'mapped exactly once, for the placement cluster')
     })
 
     it('fails, naming the catalogue, when the refresh is refused, and requests no placement', async () =>

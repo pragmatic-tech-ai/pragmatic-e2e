@@ -53,6 +53,8 @@ export interface IKindRunner
 {
     ListClusters(): Promise<readonly string[]>
     DeleteCluster(name: string): Promise<void>
+    /** Maps `hostname` to the kind network gateway (the dev host) in `cluster`'s CoreDNS, so the hive's pods reach the dev host's channel (C5.3). */
+    MapHostToGateway(cluster: string, hostname: string): Promise<void>
 }
 
 /** Seam (c): the customer's path to a Hosted hive (the local console's customer API, for a customer admin's central-login token). */
@@ -119,7 +121,7 @@ export interface IDevHostRuntime
     /** An owner-only file of the stack folder holding `content`; answers its path. Never logged. */
     WriteSecretFile(name: string, content: string): string
     /** A development certificate for `host` under the stack folder, created when missing. */
-    EnsureTlsMaterial(name: string, host: string): TlsMaterial
+    EnsureTlsMaterial(name: string, hosts: readonly string[]): TlsMaterial
 }
 
 export interface DevHostSeams
@@ -202,6 +204,8 @@ export class DevHostNames
     public static readonly SealingKeyFile = 'platform-sealing-key'
     public static readonly ChannelTlsName = 'channel-tls'
     public static readonly ChannelHost = 'localhost'
+    /** The name a placement cluster's pods reach the dev host's channel by: resolved to the kind network gateway in that cluster's CoreDNS (C5.3). */
+    public static readonly PodReachableChannelHost = 'host.docker.internal'
     public static readonly OperatorPort = 7000
     public static readonly AgentChannelPort = 7001
     public static readonly InternalApiPort = 7002
@@ -215,6 +219,8 @@ export class DevHostNames
     public static readonly InternalApiBase = 'http://127.0.0.1:7002'
     public static readonly EdgeBase = 'http://127.0.0.1:7001'
     public static readonly ChannelUrl = 'https://localhost:7003'
+    /** The channel URL a placed Hosted hive's agent dials (pod-reachable name on the hive's cluster); the host agent itself uses the loopback ChannelUrl. */
+    public static readonly HiveChannelUrl = 'https://host.docker.internal:7003'
     public static readonly ClusterPrefix = 'pragmatic-hosted-'
     public static readonly KubeContextPrefix = 'kind-pragmatic-hosted-'
     public static readonly MachineName = 'dev-host'
@@ -324,6 +330,7 @@ export class DevHostServices
             Env: {
                 ...base,
                 [TenantPlaneTlsFront.PortEnvVar]: String(N.ChannelTlsPort),
+                [TenantPlaneTlsFront.BindEnvVar]: S.AnyBind,
                 [TenantPlaneTlsFront.TargetPortEnvVar]: String(N.AgentChannelPort),
                 [TenantPlaneTlsFront.CertFileEnvVar]: tls.CertFile,
                 [TenantPlaneTlsFront.KeyFileEnvVar]: tls.KeyFile,
@@ -358,6 +365,9 @@ export class DevHostServices
                 PRAGMATIC_HOST_ENROLMENT_CODE_FILE: enrolmentCodeFile,
                 PRAGMATIC_HOST_TRUST_ROOT_FILE: this.options.TrustRootFile ?? join(this.options.DataRoot, ...N.DefaultTrustRootRelative),
                 NODE_EXTRA_CA_CERTS: tls.CaFile,
+                // The placed hives dial the channel by the pod-reachable name and trust its CA (the dev host's dev CA), C5.3.
+                PRAGMATIC_HOST_HIVE_CHANNEL_URL: N.HiveChannelUrl,
+                PRAGMATIC_HOST_HIVE_CHANNEL_CA_FILE: tls.CaFile,
             },
             Ready: { Kind: DevHostReadyKind.None },
         }
@@ -420,7 +430,7 @@ export class DevHost
             const sealingKeyFile = runtime.WriteSecretFile(N.SealingKeyFile, DevHostSecrets.SealingKeyPem())
             running.push(await runtime.Launch(services.Console(this.environment, internalSecretFile, customerApiSecretFile, central, sealingKeyFile)))
             running.push(await runtime.Launch(services.Edge(this.environment, internalSecretFile)))
-            const tls = runtime.EnsureTlsMaterial(N.ChannelTlsName, N.ChannelHost)
+            const tls = runtime.EnsureTlsMaterial(N.ChannelTlsName, [N.ChannelHost, N.PodReachableChannelHost])
             running.push(await runtime.Launch(services.TlsFront(this.environment, tls)))
             const code = await this.seams.Hosts.IssueEnrolmentCode()
             const codeFile = runtime.WriteSecretFile(N.EnrolmentCodeFile, code)
@@ -503,7 +513,7 @@ export class DevHostSecrets
 /** The running dev host: places hives on it and stops it, removing every cluster it created. */
 export class DevHostHandle
 {
-    public static readonly PlacedBudgetMs = 12 * 60_000
+    public static readonly PlacedBudgetMs = 30 * 60_000
     public static readonly PollMs = 5_000
     private static readonly HostedLevel = 'hosted'
     private static readonly HealthyHealth = 'healthy'
@@ -541,10 +551,26 @@ export class DevHostHandle
         const H = DevHostHandle
         await this.seams.Releases.Refresh()
         const placement = await this.seams.Placement.StartHosted(tenant)
+        const cluster = DevHostNames.ClusterPrefix + placement
+        let mapped = false
         try
         {
             const hiveId = await this.waiter.Until(H.PlacedCondition, async () =>
             {
+                if (!mapped && (await this.seams.Kind.ListClusters()).includes(cluster))
+                {
+                    // The hive's pods dial the dev host's channel by a pod-reachable name; map it in the new cluster's CoreDNS.
+                    // CoreDNS may not be ready the instant the cluster appears, so a failure just retries on the next poll.
+                    try
+                    {
+                        await this.seams.Kind.MapHostToGateway(cluster, DevHostNames.PodReachableChannelHost)
+                        mapped = true
+                    }
+                    catch
+                    {
+                        mapped = false
+                    }
+                }
                 const hives = await this.seams.Placement.ListHives()
                 const healthy = hives.find(hive => hive.Level === H.HostedLevel && hive.Health === H.HealthyHealth && !this.placedHives.has(hive.HiveId))
                 return healthy === undefined ? WaitObservation.NotYet<string>(H.NotYet) : WaitObservation.Met(healthy.HiveId, healthy.HiveId)

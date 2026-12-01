@@ -145,9 +145,23 @@ export class OperatorReleaseCatalogue implements IReleaseCatalogue
 export class KindCliRunner implements IKindRunner
 {
     private static readonly Kind = 'kind'
+    private static readonly Docker = 'docker'
+    private static readonly Kubectl = 'kubectl'
     private static readonly GetArgs: readonly string[] = ['get', 'clusters']
     private static readonly DeleteArgs: readonly string[] = ['delete', 'cluster', '--name']
+    private static readonly ExportKubeconfigArgs: readonly string[] = ['export', 'kubeconfig', '--name']
+    private static readonly KindNetwork = 'kind'
+    private static readonly GatewayFormat: readonly string[] = ['network', 'inspect', KindCliRunner.KindNetwork, '--format', '{{range .IPAM.Config}}{{println .Gateway}}{{end}}']
+    private static readonly ContextPrefix = 'kind-'
+    private static readonly KubeSystem = 'kube-system'
+    private static readonly CorefileKey = 'Corefile'
+    private static readonly CorednsConfigMap = 'coredns'
+    private static readonly CorednsDeployment = 'deployment/coredns'
+    private static readonly ServerBlockOpen = '.:53 {'
+    private static readonly Ipv4 = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/
     private static readonly NewLine = /\r?\n/
+    private static readonly Eol = '\n'
+    private static readonly NoKindGateway = 'the kind docker network has no IPv4 gateway'
 
     public constructor(private readonly exec: IExecFile = new NodeExecFile())
     {
@@ -164,6 +178,44 @@ export class KindCliRunner implements IKindRunner
     {
         const K = KindCliRunner
         await this.exec.Run(K.Kind, [...K.DeleteArgs, name])
+    }
+
+    public async MapHostToGateway(cluster: string, hostname: string): Promise<void>
+    {
+        const K = KindCliRunner
+        const gateway = await this.KindGateway()
+        const context = K.ContextPrefix + cluster
+        await this.exec.Run(K.Kind, [...K.ExportKubeconfigArgs, cluster])
+        const corefile = (await this.exec.Run(K.Kubectl, ['--context', context, '-n', K.KubeSystem, 'get', 'configmap', K.CorednsConfigMap, '-o', 'jsonpath={.data.' + K.CorefileKey + '}'])).stdout
+        if (corefile.includes(hostname))
+        {
+            return
+        }
+        const patched = K.WithHostsBlock(corefile, gateway, hostname)
+        const body = JSON.stringify({ data: { [K.CorefileKey]: patched } })
+        await this.exec.Run(K.Kubectl, ['--context', context, '-n', K.KubeSystem, 'patch', 'configmap', K.CorednsConfigMap, '--type', 'merge', '-p', body])
+        await this.exec.Run(K.Kubectl, ['--context', context, '-n', K.KubeSystem, 'rollout', 'restart', K.CorednsDeployment])
+    }
+
+    /** The kind docker network's IPv4 gateway (the dev host's address a placement cluster's pods route to). */
+    private async KindGateway(): Promise<string>
+    {
+        const K = KindCliRunner
+        const lines = (await this.exec.Run(K.Docker, [...K.GatewayFormat])).stdout.split(K.NewLine).map(line => line.trim())
+        const gateway = lines.find(line => K.Ipv4.test(line))
+        if (gateway === undefined)
+        {
+            throw new Error(K.NoKindGateway)
+        }
+        return gateway
+    }
+
+    /** Pure: the Corefile with a CoreDNS `hosts` block (gateway → hostname, fallthrough) inserted at the top of the `.:53` server block. */
+    public static WithHostsBlock(corefile: string, gateway: string, hostname: string): string
+    {
+        const K = KindCliRunner
+        const block = K.Eol + '    hosts {' + K.Eol + '        ' + gateway + ' ' + hostname + K.Eol + '        fallthrough' + K.Eol + '    }'
+        return corefile.replace(K.ServerBlockOpen, K.ServerBlockOpen + block)
     }
 }
 
@@ -225,9 +277,9 @@ export class NodeDevHostRuntime implements IDevHostRuntime
         return file
     }
 
-    public EnsureTlsMaterial(name: string, host: string): TlsMaterial
+    public EnsureTlsMaterial(name: string, hosts: readonly string[]): TlsMaterial
     {
-        const material = DevCa.EnsureAt(join(this.stackDir, name), host)
+        const material = DevCa.EnsureAt(join(this.stackDir, name), hosts)
         return { CertFile: material.certFile, KeyFile: material.keyFile, CaFile: material.caFile }
     }
 

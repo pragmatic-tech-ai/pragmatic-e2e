@@ -211,4 +211,34 @@ describe('KindCliRunner', () =>
         await kind.DeleteCluster('b')
         assert.deepEqual(calls, ['kind get clusters', 'kind delete cluster --name b'])
     })
+
+    it('WithHostsBlock inserts a CoreDNS hosts block (gateway -> hostname, fallthrough) at the top of the server block', () =>
+    {
+        const corefile = '.:53 {\n    errors\n    ready\n    forward . /etc/resolv.conf\n}\n'
+        const patched = KindCliRunner.WithHostsBlock(corefile, '172.19.0.1', 'host.docker.internal')
+        assert.match(patched, /\.:53 \{\n    hosts \{\n        172\.19\.0\.1 host\.docker\.internal\n        fallthrough\n    \}\n    errors/)
+    })
+
+    it('MapHostToGateway exports the kubeconfig, patches CoreDNS with the kind gateway, and restarts it; a no-op when already mapped', async () =>
+    {
+        const corefileNoMap = '.:53 {\n    ready\n    forward . /etc/resolv.conf\n}\n'
+        const gatewayOut = 'fc00:f853:ccd:e793::1\n172.19.0.1\n'
+        const run = (stdoutFor: (file: string, args: readonly string[]) => string, log: string[]): IExecFile => ({
+            Run: async (file, args) =>
+            {
+                log.push([file, ...args].join(' '))
+                return { stdout: stdoutFor(file, args), stderr: '' }
+            },
+        })
+        const log1: string[] = []
+        await new KindCliRunner(run((file, args) => file === 'docker' ? gatewayOut : (args.includes('get') ? corefileNoMap : ''), log1)).MapHostToGateway('pragmatic-hosted-x', 'host.docker.internal')
+        assert.ok(log1.some(c => c.startsWith('kind export kubeconfig --name pragmatic-hosted-x')))
+        const patch = log1.find(c => c.includes('patch configmap coredns'))!
+        assert.ok(patch.includes('--context kind-pragmatic-hosted-x') && patch.includes('172.19.0.1 host.docker.internal'), 'patch carries the context and the hosts mapping')
+        assert.ok(log1.some(c => c.includes('rollout restart deployment/coredns')))
+
+        const log2: string[] = []
+        await new KindCliRunner(run((file, args) => file === 'docker' ? gatewayOut : (args.includes('get') ? '.:53 {\n    hosts {\n        1.2.3.4 host.docker.internal\n    }\n}\n' : ''), log2)).MapHostToGateway('pragmatic-hosted-x', 'host.docker.internal')
+        assert.ok(!log2.some(c => c.includes('patch configmap')), 'already mapped: no patch')
+    })
 })

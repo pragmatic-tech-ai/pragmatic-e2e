@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url'
 export interface TlsFrontOptions
 {
     listenPort: number
+    listenHost: string
     targetPort: number
     certFile: string
     keyFile: string
@@ -31,6 +32,8 @@ export class TenantPlaneTlsFront
     public static readonly TargetPortEnvVar = 'PRAGMATIC_E2E_TLS_FRONT_TARGET_PORT'
     public static readonly CertFileEnvVar = 'PRAGMATIC_E2E_TLS_FRONT_CERT_FILE'
     public static readonly KeyFileEnvVar = 'PRAGMATIC_E2E_TLS_FRONT_KEY_FILE'
+    /** The address the front listens on; default loopback. 0.0.0.0 makes it reachable from a placement cluster's pods (C5.3). */
+    public static readonly BindEnvVar = 'PRAGMATIC_E2E_TLS_FRONT_BIND'
     private static readonly Loopback = '127.0.0.1'
     private static readonly ForwardedProtoHeader = 'x-forwarded-proto'
     private static readonly ForwardedForHeader = 'x-forwarded-for'
@@ -64,6 +67,7 @@ export class TenantPlaneTlsFront
         const F = TenantPlaneTlsFront
         return {
             listenPort: F.PortOf(env, F.PortEnvVar),
+            listenHost: env[F.BindEnvVar]?.trim() || F.Loopback,
             targetPort: F.PortOf(env, F.TargetPortEnvVar),
             certFile: F.FileOf(env, F.CertFileEnvVar),
             keyFile: F.FileOf(env, F.KeyFileEnvVar),
@@ -103,7 +107,7 @@ export class TenantPlaneTlsFront
         return new Promise((done, fail) =>
         {
             server.once(F.ErrorEvent, fail)
-            server.listen(this.options.listenPort, F.Loopback, () => done((server.address() as { port: number }).port))
+            server.listen(this.options.listenPort, this.options.listenHost, () => done((server.address() as { port: number }).port))
         })
     }
 
