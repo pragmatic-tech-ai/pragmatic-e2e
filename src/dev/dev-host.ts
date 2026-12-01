@@ -221,6 +221,9 @@ export class DevHostNames
     public static readonly ChannelUrl = 'https://localhost:7003'
     /** The channel URL a placed Hosted hive's agent dials (pod-reachable name on the hive's cluster); the host agent itself uses the loopback ChannelUrl. */
     public static readonly HiveChannelUrl = 'https://host.docker.internal:7003'
+    /** Hermetic stack: placed hives pull their environment images from ghcr.io (by the release digests, under the same registry
+     *  grant their own pods use), not the production image proxy registry.pragmatic-tech.ai this stack has no credentials for. */
+    public static readonly HiveImageProxyRegistry = 'ghcr.io'
     public static readonly ClusterPrefix = 'pragmatic-hosted-'
     public static readonly KubeContextPrefix = 'kind-pragmatic-hosted-'
     public static readonly MachineName = 'dev-host'
@@ -370,6 +373,7 @@ export class DevHostServices
                 // The placed hives dial the channel by the pod-reachable name and trust its CA (the dev host's dev CA), C5.3.
                 PRAGMATIC_HOST_HIVE_CHANNEL_URL: N.HiveChannelUrl,
                 PRAGMATIC_HOST_HIVE_CHANNEL_CA_FILE: tls.CaFile,
+                PRAGMATIC_HOST_HIVE_IMAGE_PROXY_REGISTRY: N.HiveImageProxyRegistry,
             },
             Ready: { Kind: DevHostReadyKind.None },
         }
@@ -521,6 +525,8 @@ export class DevHostHandle
     private static readonly HealthyHealth = 'healthy'
     private static readonly GoneHealth = 'gone'
     private static readonly PlacedCondition = 'the host agent to place the hive and the cabinet to report it Healthy'
+    private static readonly RefreshedLine = '[dev-host] release catalogue refreshed'
+    private static readonly RequestedLine = '[dev-host] Hosted placement requested; polling for Healthy'
     private static readonly NotYet = 'not yet'
     private static readonly StopFailedPrefix = 'dev host stop left problems: '
     private static readonly ProblemSeparator = '; '
@@ -552,7 +558,9 @@ export class DevHostHandle
     {
         const H = DevHostHandle
         await this.seams.Releases.Refresh()
+        console.log(H.RefreshedLine)
         const placement = await this.seams.Placement.StartHosted(tenant)
+        console.log(H.RequestedLine)
         const cluster = DevHostNames.ClusterPrefix + placement
         let mapped = false
         try

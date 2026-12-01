@@ -34,11 +34,11 @@ export class TenantOwnerSession
         {
             const context = await browser.newContext({ ignoreHTTPSErrors: true })
             const page = await context.newPage()
-            const tenantHost = new URL(tenantOrigin).host
+            const tenantHostname = new URL(tenantOrigin).hostname
             await page.goto(tenantOrigin + S.RootPath)
             await IdpLoginPage.WaitForForm(page, S.FormWaitMs)
             await IdpLoginPage.Submit(page, email, password)
-            await page.waitForURL(url => url.host === tenantHost, { timeout: S.ReturnWaitMs })
+            await page.waitForURL(url => url.hostname === tenantHostname, { timeout: S.ReturnWaitMs })
             // The portal keeps loading after the redirect lands; a fetch issued mid-navigation fails, so wait for it to settle.
             await page.waitForLoadState(S.SettledState, { timeout: S.ReturnWaitMs })
             const cookies = await context.cookies()

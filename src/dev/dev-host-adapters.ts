@@ -98,6 +98,18 @@ export class OperatorHostAgentClient implements IHostAgentClient
     }
 }
 
+/** The console answered the refresh with a status (a real refusal, e.g. 409 no credential): final, never retried. */
+export class RefreshRefusedError extends Error
+{
+    private static readonly ErrorName = 'RefreshRefusedError'
+
+    public constructor(message: string)
+    {
+        super(message)
+        this.name = RefreshRefusedError.ErrorName
+    }
+}
+
 /**
  * The operator's release catalogue: `POST /api/releases/refresh`, signed in with the operator's password file. A Hosted
  * placement installs a verified release and the scheduler holds a request until one is offered, so the dev host refreshes
@@ -112,10 +124,16 @@ export class OperatorReleaseCatalogue implements IReleaseCatalogue
     private static readonly RefusedPrefix = 'the dev host could not refresh its release catalogue (a Hosted placement needs a verified release); POST /api/releases/refresh answered status '
     private static readonly NotConfiguredHint = ' (409 means the console has no release catalogue configured — set PRAGMATIC_RELEASE_CREDENTIAL_FILE to a GHCR read credential)'
     private static readonly Utf8 = 'utf8'
+    // The refresh pulls and verifies every offered release's chart from GHCR; a flaky registry can drop the connection
+    // mid-pull (a bare "fetch failed", no status). That is transient and the refresh is idempotent, so retry it; a refusal
+    // the console answered with a status is final and is not retried.
+    private static readonly Attempts = 6
+    private static readonly RetryDelayMs = 5_000
+    private static readonly ExhaustedPrefix = 'the dev host could not refresh its release catalogue after retrying (GHCR kept dropping the connection); last error: '
 
     private signedIn = false
 
-    public constructor(private readonly api: IHostRouteApi, private readonly email: string, private readonly passwordFile: string)
+    public constructor(private readonly api: IHostRouteApi, private readonly email: string, private readonly passwordFile: string, private readonly sleep: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)))
     {
     }
 
@@ -123,11 +141,33 @@ export class OperatorReleaseCatalogue implements IReleaseCatalogue
     {
         const C = OperatorReleaseCatalogue
         await this.SignIn()
-        const answer = await this.api.Call(C.MethodPost, C.RefreshPath)
-        if (answer.status !== C.StatusOk)
+        let lastError: unknown
+        for (let attempt = 0; attempt < C.Attempts; attempt++)
         {
-            throw new Error(C.RefusedPrefix + String(answer.status) + (answer.status === C.StatusConflict ? C.NotConfiguredHint : ''))
+            if (attempt > 0)
+            {
+                await this.sleep(C.RetryDelayMs)
+            }
+            try
+            {
+                const answer = await this.api.Call(C.MethodPost, C.RefreshPath)
+                if (answer.status !== C.StatusOk)
+                {
+                    throw new RefreshRefusedError(C.RefusedPrefix + String(answer.status) + (answer.status === C.StatusConflict ? C.NotConfiguredHint : ''))
+                }
+                return
+            }
+            catch (error)
+            {
+                // A refusal the console answered is final; only a dropped connection (GHCR flakiness) is worth retrying.
+                if (error instanceof RefreshRefusedError)
+                {
+                    throw error
+                }
+                lastError = error
+            }
         }
+        throw new Error(C.ExhaustedPrefix + (lastError instanceof Error ? lastError.message : String(lastError)))
     }
 
     private async SignIn(): Promise<void>
