@@ -297,6 +297,8 @@ export class LiveLoopStack
     private static readonly FileKeys = ['ownerPasswordFile', 'operatorPasswordFile', 'idpCaFile', 'idpCertFile', 'dataRoot'] as const
     private static readonly OptionalFileKeys = ['desktopCaFile'] as const
     private static readonly EnvEntitlementsSecretFile = 'PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE'
+    /** Where the host agent keeps its state when it must not be the stack folder (WSL: a /mnt/c folder does not keep file modes). */
+    public static readonly HostStateDirEnvVar = 'PRAGMATIC_E2E_HOST_STATE_DIR'
     private static readonly OwnerOnlyMode = 0o600
     private static readonly Redacted = '***'
     private static readonly TrailingSlash = /\/+$/
@@ -417,9 +419,51 @@ export class LiveLoopStack
             OperatorEmail: N.OperatorEmail,
             OperatorPasswordFile: operatorPasswordFile,
             ConsoleEnv: { ...L.ReleaseEnv(env), [L.EnvEntitlementsSecretFile]: entitlementsSecretFile },
+            ...(L.HostStateDirOf(env) === undefined ? {} : { HostStateDir: L.HostStateDirOf(env) }),
             CustomerClientId: N.ClientId,
             CustomerAdminSubject: LiveLoopEntitlements.AdminSubject,
             CustomerAdminEmail: LiveLoopEntitlements.AdminEmail,
+        }
+    }
+
+    /** The host agent's state directory `env` names (PRAGMATIC_E2E_HOST_STATE_DIR, when set and not blank). */
+    public static HostStateDirOf(env: NodeJS.ProcessEnv): string | undefined
+    {
+        const raw = env[LiveLoopStack.HostStateDirEnvVar]?.trim() ?? ''
+        return raw === '' ? undefined : raw
+    }
+
+    /**
+     * Everything the dev host needs before it starts: the stack folder and its marker, a fresh operator password file, free
+     * ports, the console's Postgres (a container this stack creates and `RemoveSupport` removes) and the entitlements link's
+     * secret file. Answers the host's options.
+     */
+    public async PrepareHost(): Promise<DevHostOptions>
+    {
+        const L = LiveLoopStack
+        const N = LiveLoopStackNames
+        const dataRoot = join(N.StackDir, L.DataDirName)
+        mkdirSync(dataRoot, { recursive: true })
+        writeFileSync(join(N.StackDir, L.MarkerFileName), L.MarkerText, L.Utf8)
+        // A fresh operator password per run (the console reads it from the file), never one in source.
+        const operatorPassword = randomBytes(L.PasswordBytes).toString(L.HexEncoding)
+        this.HoldSecret(operatorPassword)
+        const operatorPasswordFile = join(N.StackDir, L.OperatorPasswordFileName)
+        writeFileSync(operatorPasswordFile, operatorPassword, { encoding: L.Utf8, mode: L.OwnerOnlyMode })
+        await this.RequireFreePorts()
+        console.log(L.Steps.Postgres)
+        const databaseUrlFile = await this.StartConsolePostgres()
+        const entitlementsSecretFile = this.WriteSecret(L.EntitlementsSecretFileName)
+        return L.HostOptions(dataRoot, databaseUrlFile, operatorPasswordFile, entitlementsSecretFile, process.env)
+    }
+
+    /** Removes the console's Postgres container (the one `PrepareHost` made, by its exact name) with its volume. */
+    public async RemoveSupport(): Promise<void>
+    {
+        const L = LiveLoopStack
+        for (const args of L.DownDockerSteps())
+        {
+            await this.BestEffort(() => this.exec.Run(L.Docker, args))
         }
     }
 
@@ -431,25 +475,16 @@ export class LiveLoopStack
         {
             throw new Error(L.AlreadyUpMessage)
         }
-        const dataRoot = join(N.StackDir, L.DataDirName)
-        mkdirSync(dataRoot, { recursive: true })
-        writeFileSync(join(N.StackDir, L.MarkerFileName), L.MarkerText, L.Utf8)
-
         console.log(L.Steps.Portals)
         await new LiveLoopPortalBuild().Build(this.services.PortalDirs())
 
-        // A fresh operator password per run (the console reads it from the file), never one in source.
-        const operatorPassword = randomBytes(L.PasswordBytes).toString(L.HexEncoding)
-        this.HoldSecret(operatorPassword)
-        const operatorPasswordFile = join(N.StackDir, L.OperatorPasswordFileName)
-        writeFileSync(operatorPasswordFile, operatorPassword, { encoding: L.Utf8, mode: L.OwnerOnlyMode })
-        await this.RequireFreePorts()
-        console.log(L.Steps.Postgres)
-        const databaseUrlFile = await this.StartConsolePostgres()
-        const entitlementsSecretFile = this.WriteSecret(L.EntitlementsSecretFileName)
+        const hostOptions = await this.PrepareHost()
+        const dataRoot = hostOptions.DataRoot
+        const operatorPasswordFile = hostOptions.OperatorPasswordFile
+        const entitlementsSecretFile = hostOptions.ConsoleEnv[L.EnvEntitlementsSecretFile] as string
 
         console.log(L.Steps.Host)
-        const host = await DevHost.Start(this.roots, L.HostOptions(dataRoot, databaseUrlFile, operatorPasswordFile, entitlementsSecretFile, process.env))
+        const host = await DevHost.Start(this.roots, hostOptions)
         try
         {
             console.log(L.Steps.Seed)

@@ -301,6 +301,14 @@ export class LocalConsolePlacementClient implements IPlacementClient
         return placement
     }
 
+    /** The ids of the client's tenants (a read: it changes nothing). */
+    public async ListTenantIds(): Promise<readonly string[]>
+    {
+        const C = LocalConsolePlacementClient
+        const known = await this.Call(C.ListTenantsOp, { [C.ClientIdField]: this.clientId })
+        return ((known[C.TenantsField] ?? []) as ReadonlyArray<Record<string, unknown>>).map(tenant => String(tenant[C.TenantIdField]))
+    }
+
     public async ListHives(): Promise<readonly HiveView[]>
     {
         const C = LocalConsolePlacementClient

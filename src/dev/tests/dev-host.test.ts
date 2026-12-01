@@ -298,6 +298,9 @@ describe('DevHost.Start', () =>
         assert.equal(env.PRAGMATIC_ADMIN_OIDC_CA_BUNDLE, DevHostFx.CentralCa)
         assert.equal(env.PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE, join(DevHostFx.StackDir, 'customer-api-secret'))
         assert.ok(fx.Runtime.Secrets.has('customer-api-secret'))
+        assert.equal(env.PRAGMATIC_ADMIN_SEALING_KEY_FILE, join(DevHostFx.StackDir, 'platform-sealing-key'))
+        assert.match(String(fx.Runtime.Secrets.get('platform-sealing-key')), /^-----BEGIN PRIVATE KEY-----/, 'an X25519 PKCS#8 key, so hosts can enrol')
+        assert.equal(env.PRAGMATIC_AGENT_CHANNEL_URL, 'https://localhost:7003', 'the https channel turns the signed agent exchange on')
         const settings = fx.Runtime.Specs.flatMap(spec => Object.entries(spec.Env).filter(([name]) => name.startsWith('PRAGMATIC_ADMIN_CENTRAL') || name.startsWith('PRAGMATIC_HOST_') || name === 'PRAGMATIC_EDGE_ADMIN_URL'))
         assert.ok(settings.length > 0)
         assert.ok(settings.every(([, value]) => !String(value).includes('pragmatic-tech.ai')), 'no setting the stack makes names a platform host')
@@ -379,6 +382,6 @@ describe('DevHostServices', () =>
     {
         const services = new DevHostServices(new RepositoryRoots(join(RepositoryRoots.OwnRoot, 'no-such-folder')), DevHostFx.Options)
         const central = { Issuer: DevHostNames.CentralIssuer, Audience: DevHostNames.CentralAudience, CaFile: DevHostFx.CentralCa }
-        assert.throws(() => services.Console({}, join(DevHostFx.StackDir, 'secret'), join(DevHostFx.StackDir, 'customer'), central), /pragmatic-platform-admin/)
+        assert.throws(() => services.Console({}, join(DevHostFx.StackDir, 'secret'), join(DevHostFx.StackDir, 'customer'), central, join(DevHostFx.StackDir, 'sealing')), /pragmatic-platform-admin/)
     })
 })

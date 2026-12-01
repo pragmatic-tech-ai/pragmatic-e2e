@@ -15,7 +15,7 @@
  * is unit-tested with fakes; the real ones are in dev-host-adapters.ts. The host agent keeps its state in a POSIX
  * directory: run this where the host agent runs (WSL on the hive laptop, Linux).
  */
-import { randomBytes } from 'node:crypto'
+import { generateKeyPairSync, randomBytes } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RepositoryRoots } from '../stack/repository-roots.js'
@@ -163,6 +163,8 @@ export interface DevHostOptions
     readonly ConsoleEnv: NodeJS.ProcessEnv
     /** The platform signing key's public half (Ed25519 SPKI PEM) the host agent pins; default `<DataRoot>/keys/platform-signing.pub`, which the console writes at its start. */
     readonly TrustRootFile?: string
+    /** The host agent's state directory (an absolute POSIX path, on a filesystem that keeps file modes); default `<StackDir>/host-state`. */
+    readonly HostStateDir?: string
     /** The client the customer admin administers (its ledger statement names the admin) and that admin's central-login identity. */
     readonly CustomerClientId: string
     readonly CustomerAdminSubject: string
@@ -189,6 +191,7 @@ export class DevHostNames
     public static readonly EnrolmentCodeFile = 'host-enrolment-code'
     public static readonly InternalSecretFile = 'internal-api-secret'
     public static readonly CustomerApiSecretFile = 'customer-api-secret'
+    public static readonly SealingKeyFile = 'platform-sealing-key'
     public static readonly ChannelTlsName = 'channel-tls'
     public static readonly ChannelHost = 'localhost'
     public static readonly OperatorPort = 7000
@@ -239,7 +242,7 @@ export class DevHostServices
     }
 
     /** The console: role admin, infra target hosted, operator :7000 and the internal API :7002 on loopback. */
-    public Console(base: NodeJS.ProcessEnv, internalSecretFile: string, customerApiSecretFile: string, central: CentralLoginEndpoint): DevHostServiceSpec
+    public Console(base: NodeJS.ProcessEnv, internalSecretFile: string, customerApiSecretFile: string, central: CentralLoginEndpoint, sealingKeyFile: string): DevHostServiceSpec
     {
         const S = DevHostServices
         const N = DevHostNames
@@ -265,10 +268,14 @@ export class DevHostServices
                 PRAGMATIC_INTERNAL_API_SECRET_FILE: internalSecretFile,
                 // The customer API link and the central login that signs the customer admin in (a local issuer, its own CA).
                 PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE: customerApiSecretFile,
+                // The X25519 key host agents seal cluster credentials to: without it the console takes no hosts.
+                PRAGMATIC_ADMIN_SEALING_KEY_FILE: sealingKeyFile,
                 PRAGMATIC_ADMIN_CENTRAL_ISSUER: central.Issuer,
                 PRAGMATIC_ADMIN_CENTRAL_AUDIENCE: central.Audience,
                 PRAGMATIC_ADMIN_OIDC_CA_BUNDLE: central.CaFile,
                 PRAGMATIC_AGENT_CHANNEL_PORT: String(N.AgentChannelPort),
+                // The https address engines and host agents reach the edge at: it turns the signed agent exchange on.
+                PRAGMATIC_AGENT_CHANNEL_URL: N.ChannelUrl,
             },
             Ready: { Kind: DevHostReadyKind.Http, Url: N.OperatorBase + N.PingPath },
         }
@@ -334,7 +341,7 @@ export class DevHostServices
             TsxCli: join(root, ...S.TsxCliRelative),
             Env: {
                 ...base,
-                PRAGMATIC_HOST_STATE_DIR: join(this.options.StackDir, N.HostStateDirName),
+                PRAGMATIC_HOST_STATE_DIR: this.options.HostStateDir ?? join(this.options.StackDir, N.HostStateDirName),
                 PRAGMATIC_HOST_CHANNEL_URL: N.ChannelUrl,
                 PRAGMATIC_HOST_MACHINE_NAME: N.MachineName,
                 PRAGMATIC_HOST_MESH_ADDRESS: N.MeshAddress,
@@ -402,7 +409,8 @@ export class DevHost
             const central = await this.seams.CentralLogin.Start()
             const internalSecretFile = runtime.WriteSecretFile(N.InternalSecretFile, DevHostSecrets.Random())
             const customerApiSecretFile = runtime.WriteSecretFile(N.CustomerApiSecretFile, DevHostSecrets.Random())
-            running.push(await runtime.Launch(services.Console(this.environment, internalSecretFile, customerApiSecretFile, central)))
+            const sealingKeyFile = runtime.WriteSecretFile(N.SealingKeyFile, DevHostSecrets.SealingKeyPem())
+            running.push(await runtime.Launch(services.Console(this.environment, internalSecretFile, customerApiSecretFile, central, sealingKeyFile)))
             running.push(await runtime.Launch(services.Edge(this.environment, internalSecretFile)))
             const tls = runtime.EnsureTlsMaterial(N.ChannelTlsName, N.ChannelHost)
             running.push(await runtime.Launch(services.TlsFront(this.environment, tls)))
@@ -468,10 +476,19 @@ export class DevHostSecrets
 {
     private static readonly Bytes = 32
     private static readonly HexEncoding = 'hex'
+    private static readonly SealingAlgorithm = 'x25519'
+    private static readonly Pkcs8 = 'pkcs8'
+    private static readonly Pem = 'pem'
 
     public static Random(): string
     {
         return randomBytes(DevHostSecrets.Bytes).toString(DevHostSecrets.HexEncoding)
+    }
+
+    /** A fresh X25519 private key as PKCS#8 PEM (the console's host sealing key). */
+    public static SealingKeyPem(): string
+    {
+        return generateKeyPairSync(DevHostSecrets.SealingAlgorithm).privateKey.export({ type: DevHostSecrets.Pkcs8, format: DevHostSecrets.Pem }) as string
     }
 }
 
