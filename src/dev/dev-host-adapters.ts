@@ -1,6 +1,6 @@
 /**
  * The real ends of the DevHost seams (dev-host.ts): the operator's host routes, the kind CLI, the detached-process runtime
- * and the customer's cabinet path. Nothing here is unit-tested against a live system; the cabinet path's request shapes are
+ * and the customer's path to the local console. Nothing here is unit-tested against a live system; the local customer-API client's request shapes are
  * (tests/dev-host-adapters.test.ts), and DevHost itself runs against fakes.
  */
 import { spawn } from 'node:child_process'
@@ -12,21 +12,15 @@ import { NodeExecFile, type IExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import { DevCa } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
 import { OperatorApiClient } from '../live-loop/operator-api-client.js'
 import { ProcessTree } from '../live-loop/process-tree.js'
-import { CabinetPage } from '../journey/drivers/cabinet-page.js'
-import { CentralLoginPage } from '../journey/drivers/central-login-page.js'
-import { CustomerSession } from '../journey/drivers/customer-session.js'
-import { JourneyBrowser } from '../journey/drivers/journey-browser.js'
-import type { IJourneyPage } from '../journey/drivers/journey-page.js'
-import { Evidence, EvidenceFilter } from '../journey/evidence.js'
-import { JourneyConfig } from '../journey/journey-config.js'
-import { JourneyPath } from '../journey/journey-path.js'
+import { CustomerApiLink } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { CustomerCallAuthenticator } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 import { HostedCluster, HostedClusters, type ConsoleReach } from '../journey/live/hosted-cluster.js'
-import { JourneyIdentity } from '../journey/live/journey-identity.js'
 import { NodeProcessRunner } from '../journey/live/process-runner.js'
-import { LegAbort, WaitObservation, Waiter } from '../journey/waiter.js'
+import { WaitObservation, Waiter } from '../journey/waiter.js'
+import { LocalCentralLogin } from './local-central-login.js'
 import {
     DevHostNames, DevHostReadyKind,
-    type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial,
+    type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type ICentralLoginTokens, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial,
 } from './dev-host.js'
 
 /** The operator API the host routes need (OperatorApiClient is one). */
@@ -35,12 +29,6 @@ export interface IHostRouteApi
     Login(email: string, password: string): Promise<void>
     Call(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> | undefined }>
     CallJson(method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }>
-}
-
-/** The signed-in cabinet account page of a customer (CustomerSession is one). */
-export interface IAccountPages
-{
-    AccountPage(clientName: string): Promise<IJourneyPage>
 }
 
 /** The operator's host routes: `POST /api/hosts/enrolment-code` and `GET /api/hosts`, signed in with the operator's password file. */
@@ -236,67 +224,93 @@ export class NodeDevHostRuntime implements IDevHostRuntime
     }
 }
 
-/**
- * The customer's path to a Hosted hive, as the journey's PlaceHostedLeg drives it: the cabinet's `/api/cabinet/` operations
- * posted from the signed-in account page (the cabinet UI does not offer level `hosted`), and the console reached through a
- * kubectl port-forward to the placement's ingress-nginx with its hosts aliased to the loopback.
- */
-export class CabinetPlacementClient implements IPlacementClient
+/** The customer admin the local central login signs in: its central-login subject and email (the ledger statement names it). */
+export interface CustomerAdmin
 {
-    public static readonly AccountOp = '/api/cabinet/account'
-    public static readonly StartEnrolmentOp = '/api/cabinet/start-enrolment'
-    public static readonly ListHivesOp = '/api/cabinet/list-hives'
+    readonly Subject: string
+    readonly Email: string
+}
+
+/** One HTTP POST, injectable (the global `fetch` by default). */
+export type PostFunction = (url: string, init: RequestInit) => Promise<Response>
+
+/**
+ * The customer's path to a Hosted hive on the LOCAL console: its customer API on the internal listener
+ * (`/internal/customer/v1/<operation>`, the link bearer plus the customer admin's central-login token, exactly what the
+ * platform edge relays for a cabinet), the token signed by the local central login. Nothing here names a platform host.
+ * The console's address comes from the placement's own cluster through a kubectl port-forward to its ingress-nginx.
+ */
+export class LocalConsolePlacementClient implements IPlacementClient
+{
+    public static readonly CreateTenantOp = 'create-tenant'
+    public static readonly ListTenantsOp = 'list-tenants'
+    public static readonly StartEnrolmentOp = 'start-enrolment'
+    public static readonly ListHivesOp = 'list-hives'
     public static readonly ClientIdField = 'ClientId'
     public static readonly TenantIdField = 'TenantId'
+    public static readonly DisplayNameField = 'DisplayName'
     public static readonly LevelField = 'Level'
     public static readonly HostedLevel = 'hosted'
+    private static readonly MethodPost = 'POST'
+    private static readonly ContentTypeHeader = 'content-type'
+    private static readonly JsonType = 'application/json'
+    private static readonly NoRedirects: RequestRedirect = 'manual'
+    private static readonly TimeoutMs = 30_000
+    private static readonly TenantsField = 'Tenants'
     private static readonly HivesField = 'Hives'
-    private static readonly ClientsField = 'Client'
     private static readonly PlacementIdField = 'PlacementId'
-    private static readonly NoClientMessage = 'the cabinet account names no client'
-    private static readonly NoPlacementMessage = 'the cabinet answered no placement id'
+    private static readonly CodeField = 'code'
+    private static readonly FailedPrefix = 'the customer API '
+    private static readonly FailedMiddle = ' answered status '
+    private static readonly CodeSeparator = ': '
+    private static readonly NoPlacementMessage = 'the customer API answered no placement id'
     private static readonly HostsCondition = 'the placed cluster to list its console and sign-in ingresses'
     private static readonly NotYet = 'not yet'
     private static readonly HostsBudgetMs = 3 * 60_000
     private static readonly HostsPollMs = 5_000
 
-    private page: IJourneyPage | undefined
-    private clientId: string | undefined
     private reach: ConsoleReach | undefined
 
     public constructor(
-        private readonly session: IAccountPages,
-        private readonly clientName: string,
+        private readonly base: string,
+        private readonly secretFile: string,
+        private readonly tokens: ICentralLoginTokens,
+        private readonly admin: CustomerAdmin,
+        private readonly clientId: string,
         private readonly clusters: HostedClusters,
         private readonly waiter: Waiter,
-        private readonly onClose: () => Promise<void> = async () => undefined)
+        private readonly post: PostFunction = fetch)
     {
     }
 
     public async StartHosted(tenant: string): Promise<string>
     {
-        const C = CabinetPlacementClient
-        const page = await this.Page()
-        const start = await page.PostJson(C.StartEnrolmentOp, { [C.ClientIdField]: await this.ClientId(), [C.TenantIdField]: tenant, [C.LevelField]: C.HostedLevel }) as { PlacementId?: string | null }
-        if (start.PlacementId === undefined || start.PlacementId === null)
+        const C = LocalConsolePlacementClient
+        const known = await this.Call(C.ListTenantsOp, { [C.ClientIdField]: this.clientId })
+        const tenants = (known[C.TenantsField] ?? []) as ReadonlyArray<Record<string, unknown>>
+        if (!tenants.some(candidate => candidate[C.TenantIdField] === tenant))
+        {
+            await this.Call(C.CreateTenantOp, { [C.ClientIdField]: this.clientId, [C.TenantIdField]: tenant, [C.DisplayNameField]: tenant })
+        }
+        const start = await this.Call(C.StartEnrolmentOp, { [C.ClientIdField]: this.clientId, [C.TenantIdField]: tenant, [C.LevelField]: C.HostedLevel })
+        const placement = start[C.PlacementIdField]
+        if (typeof placement !== 'string' || placement.length === 0)
         {
             throw new Error(C.NoPlacementMessage)
         }
-        return start.PlacementId
+        return placement
     }
 
     public async ListHives(): Promise<readonly HiveView[]>
     {
-        const C = CabinetPlacementClient
-        const page = await this.Page()
-        // The cabinet answers list-hives as { Hives: [...] }, not a bare array.
-        const answer = await page.PostJson(C.ListHivesOp, { [C.ClientIdField]: await this.ClientId(), [C.TenantIdField]: null }) as Record<string, HiveView[] | undefined>
-        return answer[C.HivesField] ?? []
+        const C = LocalConsolePlacementClient
+        const answer = await this.Call(C.ListHivesOp, { [C.ClientIdField]: this.clientId, [C.TenantIdField]: null })
+        return (answer[C.HivesField] ?? []) as HiveView[]
     }
 
     public async ConsoleUrlOf(placementId: string): Promise<string>
     {
-        const C = CabinetPlacementClient
+        const C = LocalConsolePlacementClient
         const hosted = this.clusters.For(placementId)
         await hosted.EnsureKubeconfig()
         const hosts = await this.waiter.Until(C.HostsCondition, async () =>
@@ -316,66 +330,28 @@ export class CabinetPlacementClient implements IPlacementClient
         await this.reach?.Stop()
         this.reach = undefined
         this.clusters.Aliases.Remove()
-        await this.onClose()
     }
 
-    private async Page(): Promise<IJourneyPage>
+    /** One customer operation on the local console, as the customer admin; answers the JSON object. */
+    private async Call(operation: string, body: Record<string, unknown>): Promise<Record<string, unknown>>
     {
-        this.page ??= await this.session.AccountPage(this.clientName)
-        return this.page
-    }
-
-    private async ClientId(): Promise<string>
-    {
-        const C = CabinetPlacementClient
-        if (this.clientId === undefined)
+        const C = LocalConsolePlacementClient
+        const credential = CustomerApiLink.CredentialFromFile(this.secretFile)
+        const token = await this.tokens.MintAdminToken(this.admin.Subject, this.admin.Email)
+        const response = await this.post(this.base + CustomerApiLink.InternalPathOf(operation as never), {
+            method: C.MethodPost,
+            headers: { ...CustomerCallAuthenticator.Headers(credential, token), [C.ContentTypeHeader]: C.JsonType },
+            body: JSON.stringify(body),
+            redirect: C.NoRedirects,
+            signal: AbortSignal.timeout(C.TimeoutMs),
+        })
+        const text = await response.text()
+        const parsed = OperatorApiClient.ParseObject(text) ?? {}
+        if (response.status !== 200)
         {
-            const account = await (await this.Page()).PostJson(C.AccountOp, {}) as { Client?: { ClientId?: string } }
-            const id = account[C.ClientsField]?.ClientId
-            if (id === undefined)
-            {
-                throw new Error(C.NoClientMessage)
-            }
-            this.clientId = id
+            throw new Error(C.FailedPrefix + operation + C.FailedMiddle + String(response.status) + C.CodeSeparator + String(parsed[C.CodeField] ?? ''))
         }
-        return this.clientId
-    }
-}
-
-/** Builds the cabinet client from the journey's configuration on first use (a host started only to be enrolled needs no browser). */
-export class LazyPlacementClient implements IPlacementClient
-{
-    private inner: IPlacementClient | undefined
-
-    public constructor(private readonly create: () => IPlacementClient)
-    {
-    }
-
-    public StartHosted(tenant: string): Promise<string>
-    {
-        return this.Inner().StartHosted(tenant)
-    }
-
-    public ListHives(): Promise<readonly HiveView[]>
-    {
-        return this.Inner().ListHives()
-    }
-
-    public ConsoleUrlOf(placementId: string): Promise<string>
-    {
-        return this.Inner().ConsoleUrlOf(placementId)
-    }
-
-    public async Close(): Promise<void>
-    {
-        await this.inner?.Close()
-        this.inner = undefined
-    }
-
-    private Inner(): IPlacementClient
-    {
-        this.inner ??= this.create()
-        return this.inner
+        return parsed
     }
 }
 
@@ -385,15 +361,15 @@ export class DevHostAdapters
     public static readonly StackDirEnv = 'PRAGMATIC_DEV_HOST_STACK_DIR'
     public static readonly DataRootEnv = 'PRAGMATIC_DEV_DATA_ROOT'
     public static readonly OperatorPasswordFileEnv = 'PRAGMATIC_DEV_OPERATOR_PASSWORD_FILE'
-    public static readonly CustomerClientEnv = 'PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT'
     public static readonly DatabaseUrlFileEnv = 'PRAGMATIC_ADMIN_DATABASE_URL_FILE'
     public static readonly OperatorEmail = 'admin@control-plane.test'
+    public static readonly DevClientId = 'dev-client'
+    public static readonly DevAdminSubject = 'dev-customer-admin'
+    public static readonly DevAdminEmail = 'admin@dev.test'
     private static readonly DevStackRelative: readonly string[] = ['.pragmatic', 'dev-stack']
     private static readonly HostFolder = 'host'
     private static readonly DataFolder = 'data'
     private static readonly OperatorPasswordName = 'operator-password'
-    private static readonly EvidenceFolder = 'placement-evidence'
-    private static readonly ForbiddenFrameHosts: readonly string[] = ['paddle.com']
     private static readonly MissingEnvPrefix = 'set this environment variable: '
 
     /** The options from the environment: where the stack keeps its files, the console's database URL file and operator password file. */
@@ -409,38 +385,24 @@ export class DevHostAdapters
             OperatorEmail: A.OperatorEmail,
             OperatorPasswordFile: env[A.OperatorPasswordFileEnv] ?? join(dataRoot, A.OperatorPasswordName),
             ConsoleEnv: {},
+            CustomerClientId: A.DevClientId,
+            CustomerAdminSubject: A.DevAdminSubject,
+            CustomerAdminEmail: A.DevAdminEmail,
         }
     }
 
-    public static Seams(options: DevHostOptions, env: NodeJS.ProcessEnv = process.env): DevHostSeams
+    public static Seams(options: DevHostOptions): DevHostSeams
     {
-        const A = DevHostAdapters
+        const central = new LocalCentralLogin(options.StackDir)
+        const runner = new NodeProcessRunner()
         return {
             Hosts: new OperatorHostAgentClient(new OperatorApiClient(DevHostNames.OperatorBase), options.OperatorEmail, options.OperatorPasswordFile),
             Kind: new KindCliRunner(),
-            Placement: new LazyPlacementClient(() => A.CabinetClient(options, env)),
+            Placement: new LocalConsolePlacementClient(DevHostNames.InternalApiBase, join(options.StackDir, DevHostNames.CustomerApiSecretFile), central,
+                { Subject: options.CustomerAdminSubject, Email: options.CustomerAdminEmail }, options.CustomerClientId, new HostedClusters(runner, runner), new Waiter()),
             Runtime: new NodeDevHostRuntime(options.StackDir),
+            CentralLogin: central,
         }
-    }
-
-    /** The journey's customer session on the cabinet, for the account named by PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT. */
-    private static CabinetClient(options: DevHostOptions, env: NodeJS.ProcessEnv): IPlacementClient
-    {
-        const A = DevHostAdapters
-        const config = JourneyConfig.Load(env)
-        const seed = JourneyConfig.ReadSecretFile(config.RequireFile(JourneyConfig.PasswordSeedFileEnv))
-        const identity = new JourneyIdentity(JourneyPath.Hosted, config.EmailDomain, seed)
-        const loginHost = new URL(config.CentralIssuer).host
-        const filter = new EvidenceFilter([new URL(config.WebsiteUrl).hostname, new URL(config.CabinetUrl).hostname, new URL(config.CentralIssuer).hostname], A.ForbiddenFrameHosts)
-        filter.AddSecret(seed)
-        filter.AddSecret(identity.Password)
-        const evidence = new Evidence(join(options.StackDir, A.EvidenceFolder), filter)
-        const abort = new LegAbort()
-        const waiter = new Waiter(undefined, undefined, abort)
-        const browser = new JourneyBrowser(evidence, config.Headed, abort)
-        const session = new CustomerSession(browser, new CabinetPage(config.CabinetUrl, waiter), new CentralLoginPage(loginHost, waiter), identity, loginHost, waiter)
-        const runner = new NodeProcessRunner()
-        return new CabinetPlacementClient(session, A.Required(env, A.CustomerClientEnv), new HostedClusters(runner, runner, undefined, abort), waiter, () => browser.Close())
     }
 
     private static Required(env: NodeJS.ProcessEnv, name: string): string

@@ -2,14 +2,16 @@
  * The local development host (DevHost): the platform admin console (infra target `hosted`), the platform edge, a TLS front
  * for the edge's channel, and the host agent, each started from the source of its own repository, enrolled with a dev host
  * code and waited for until it has made its first capacity report. A hive is then PLACED on it the way a customer asks for
- * one in production (DevHostHandle.PlaceHive): signed in at the central login, the cabinet's `start-enrolment` at level
- * `hosted`, the host agent places it, and the cabinet lists it Healthy. No operator route places a hive; the operator
+ * one in production (DevHostHandle.PlaceHive): a customer admin's central-login token and the console's customer API
+ * `start-enrolment` at level `hosted`, the host agent places it, and `list-hives` shows it Healthy. The stack is hermetic:
+ * its own central-login issuer (LocalCentralLogin, a local OIDC issuer the console is configured to trust) and the LOCAL
+ * console's customer API are used, never the platform's cabinet or login. No operator route places a hive; the operator
  * routes this uses are the host ones only (`POST /api/hosts/enrolment-code`, `GET /api/hosts`).
  *
  *   npx tsx src/dev/dev-host.ts up [--place <tenant>]   # start the host; place a hive when asked; hold until Ctrl-C
  *
  * Everything that touches the world sits behind a seam (DevHostSeams): the host API (IHostAgentClient), the kind CLI
- * (IKindRunner), the customer's cabinet path (IPlacementClient) and the process runtime (IDevHostRuntime), so the class
+ * (IKindRunner), the customer's path to the local console (IPlacementClient), the central-login issuer (ICentralLogin) and the process runtime (IDevHostRuntime), so the class
  * is unit-tested with fakes; the real ones are in dev-host-adapters.ts. The host agent keeps its state in a POSIX
  * directory: run this where the host agent runs (WSL on the hive laptop, Linux).
  */
@@ -53,17 +55,38 @@ export interface IKindRunner
     DeleteCluster(name: string): Promise<void>
 }
 
-/** Seam (c): the customer's path to a Hosted hive (central login, then the cabinet's `/api/cabinet/` operations). */
+/** Seam (c): the customer's path to a Hosted hive (the local console's customer API, for a customer admin's central-login token). */
 export interface IPlacementClient
 {
-    /** Cabinet `start-enrolment` at level `hosted` for `tenant`; answers the placement id. */
+    /** The customer API's `start-enrolment` at level `hosted` for `tenant` (the tenant is created first when missing); answers the placement id. */
     StartHosted(tenant: string): Promise<string>
-    /** Cabinet `list-hives` of the signed-in customer's client. */
+    /** The customer API's `list-hives` of the customer's client. */
     ListHives(): Promise<readonly HiveView[]>
     /** The address the placement's console answers at from this machine. */
     ConsoleUrlOf(placementId: string): Promise<string>
     /** Releases whatever the client holds (a browser, a port-forward). */
     Close(): Promise<void>
+}
+
+/** Where the console verifies customer admins' tokens: the central-login issuer, the audience, the CA its https certificate chains to. */
+export interface CentralLoginEndpoint
+{
+    readonly Issuer: string
+    readonly Audience: string
+    readonly CaFile: string
+}
+
+/** Seam (e): the central-login issuer the console trusts (a local one for a hermetic stack). */
+export interface ICentralLogin
+{
+    Start(): Promise<CentralLoginEndpoint>
+    Close(): Promise<void>
+}
+
+/** Signs the customer admin's central-login ID token. */
+export interface ICentralLoginTokens
+{
+    MintAdminToken(subject: string, email: string): Promise<string>
 }
 
 /** The certificate files of a development TLS server. */
@@ -98,6 +121,7 @@ export interface DevHostSeams
     readonly Kind: IKindRunner
     readonly Placement: IPlacementClient
     readonly Runtime: IDevHostRuntime
+    readonly CentralLogin: ICentralLogin
 }
 
 /** How the runtime knows a service is up. */
@@ -137,8 +161,12 @@ export interface DevHostOptions
     readonly OperatorPasswordFile: string
     /** Extra console settings (the release catalogue's credential file, the clients ledger's secret file, ...). */
     readonly ConsoleEnv: NodeJS.ProcessEnv
-    /** The platform signing key's public half (Ed25519 SPKI PEM) the host agent pins; default `<DataRoot>/platform-signing.pub`. */
+    /** The platform signing key's public half (Ed25519 SPKI PEM) the host agent pins; default `<DataRoot>/keys/platform-signing.pub`, which the console writes at its start. */
     readonly TrustRootFile?: string
+    /** The client the customer admin administers (its ledger statement names the admin) and that admin's central-login identity. */
+    readonly CustomerClientId: string
+    readonly CustomerAdminSubject: string
+    readonly CustomerAdminEmail: string
 }
 
 /** A hive PlaceHive placed: the cabinet's id, the console's address, and the placement's cluster. */
@@ -160,6 +188,7 @@ export class DevHostNames
     public static readonly HostAgentService = 'host-agent'
     public static readonly EnrolmentCodeFile = 'host-enrolment-code'
     public static readonly InternalSecretFile = 'internal-api-secret'
+    public static readonly CustomerApiSecretFile = 'customer-api-secret'
     public static readonly ChannelTlsName = 'channel-tls'
     public static readonly ChannelHost = 'localhost'
     public static readonly OperatorPort = 7000
@@ -167,6 +196,10 @@ export class DevHostNames
     public static readonly InternalApiPort = 7002
     /** The https front of the edge's channel: the host agent requires an https channel URL. */
     public static readonly ChannelTlsPort = 7003
+    /** The local central-login issuer (https, its own development CA) and the audience the console requires of its tokens. */
+    public static readonly CentralLoginPort = 7004
+    public static readonly CentralIssuer = 'https://localhost:7004/realms/central'
+    public static readonly CentralAudience = 'pragmatic-cabinet'
     public static readonly OperatorBase = 'http://127.0.0.1:7000'
     public static readonly InternalApiBase = 'http://127.0.0.1:7002'
     public static readonly EdgeBase = 'http://127.0.0.1:7001'
@@ -179,7 +212,7 @@ export class DevHostNames
     /** The host's API-server ports: apart from the journey's 28443/28444 and kind's own range. */
     public static readonly PortRange = '28600-28699'
     public static readonly HostStateDirName = 'host-state'
-    public static readonly DefaultTrustRootName = 'platform-signing.pub'
+    public static readonly DefaultTrustRootRelative: readonly string[] = ['keys', 'platform-signing.pub']
     public static readonly PingPath = '/api/ping'
     public static readonly HealthzPath = '/healthz'
 }
@@ -206,7 +239,7 @@ export class DevHostServices
     }
 
     /** The console: role admin, infra target hosted, operator :7000 and the internal API :7002 on loopback. */
-    public Console(base: NodeJS.ProcessEnv, internalSecretFile: string): DevHostServiceSpec
+    public Console(base: NodeJS.ProcessEnv, internalSecretFile: string, customerApiSecretFile: string, central: CentralLoginEndpoint): DevHostServiceSpec
     {
         const S = DevHostServices
         const N = DevHostNames
@@ -230,6 +263,11 @@ export class DevHostServices
                 PRAGMATIC_ADMIN_INTERNAL_PORT: String(N.InternalApiPort),
                 PRAGMATIC_ADMIN_INTERNAL_BIND: S.LoopbackBind,
                 PRAGMATIC_INTERNAL_API_SECRET_FILE: internalSecretFile,
+                // The customer API link and the central login that signs the customer admin in (a local issuer, its own CA).
+                PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE: customerApiSecretFile,
+                PRAGMATIC_ADMIN_CENTRAL_ISSUER: central.Issuer,
+                PRAGMATIC_ADMIN_CENTRAL_AUDIENCE: central.Audience,
+                PRAGMATIC_ADMIN_OIDC_CA_BUNDLE: central.CaFile,
                 PRAGMATIC_AGENT_CHANNEL_PORT: String(N.AgentChannelPort),
             },
             Ready: { Kind: DevHostReadyKind.Http, Url: N.OperatorBase + N.PingPath },
@@ -303,7 +341,7 @@ export class DevHostServices
                 PRAGMATIC_HOST_HIVE_SLOTS: N.HiveSlots,
                 PRAGMATIC_HOST_PORT_RANGE: N.PortRange,
                 PRAGMATIC_HOST_ENROLMENT_CODE_FILE: enrolmentCodeFile,
-                PRAGMATIC_HOST_TRUST_ROOT_FILE: this.options.TrustRootFile ?? join(this.options.DataRoot, N.DefaultTrustRootName),
+                PRAGMATIC_HOST_TRUST_ROOT_FILE: this.options.TrustRootFile ?? join(this.options.DataRoot, ...N.DefaultTrustRootRelative),
                 NODE_EXTRA_CA_CERTS: tls.CaFile,
             },
             Ready: { Kind: DevHostReadyKind.None },
@@ -361,8 +399,10 @@ export class DevHost
         const running: IRunningService[] = []
         try
         {
+            const central = await this.seams.CentralLogin.Start()
             const internalSecretFile = runtime.WriteSecretFile(N.InternalSecretFile, DevHostSecrets.Random())
-            running.push(await runtime.Launch(services.Console(this.environment, internalSecretFile)))
+            const customerApiSecretFile = runtime.WriteSecretFile(N.CustomerApiSecretFile, DevHostSecrets.Random())
+            running.push(await runtime.Launch(services.Console(this.environment, internalSecretFile, customerApiSecretFile, central)))
             running.push(await runtime.Launch(services.Edge(this.environment, internalSecretFile)))
             const tls = runtime.EnsureTlsMaterial(N.ChannelTlsName, N.ChannelHost)
             running.push(await runtime.Launch(services.TlsFront(this.environment, tls)))
@@ -494,7 +534,7 @@ export class DevHostHandle
     }
 
     /**
-     * Stops the host agent, the front, the edge and the console (in that order), closes the customer path, then deletes
+     * Stops the host agent, the front, the edge and the console (in that order), closes the customer path and the central login, then deletes
      * the kind clusters the placements created, and only those. A second call does nothing.
      */
     public async Stop(): Promise<void>
@@ -541,6 +581,7 @@ export class DevHostHandle
         {
             await attempt(() => service.Stop())
         }
+        await attempt(() => seams.CentralLogin.Close())
         for (const cluster of clusters)
         {
             await attempt(() => seams.Kind.DeleteCluster(cluster))

@@ -19,9 +19,13 @@ POSIX path).
   certificate under `~/.pragmatic/dev-stack/host/channel-tls`, trusted by the agent through `NODE_EXTRA_CA_CERTS`) relays to it.
 - **Host agent:** enrolled with a one-time host code (`POST /api/hosts/enrolment-code`, written to an owner-only file, never
   an environment variable); `DevHost.Start` waits for its first capacity report (`GET /api/hosts`: a report and a free slot).
-- **Hives:** `DevHostHandle.PlaceHive(tenant)` drives the production customer path (central login, the cabinet's
-  `start-enrolment` at level `hosted`, the host agent builds the `pragmatic-hosted-<placement>` kind cluster and installs the
-  engine) and answers once the cabinet lists the hive Healthy. `DevHostHandle.Stop()` stops the processes it started and
+- **Central login:** a local OIDC issuer (`https://localhost:7004/realms/central`, `LocalCentralLogin`, its own development
+  CA) is the platform's customer realm for this stack; the console is configured with `PRAGMATIC_ADMIN_CENTRAL_ISSUER`,
+  `PRAGMATIC_ADMIN_CENTRAL_AUDIENCE` and `PRAGMATIC_ADMIN_OIDC_CA_BUNDLE`, so it verifies the customer admin's token.
+- **Hives:** `DevHostHandle.PlaceHive(tenant)` asks as a customer would: the local console's customer API
+  (`/internal/customer/v1/start-enrolment` at level `hosted`, the link bearer plus the admin's central-login token), the host
+  agent builds the `pragmatic-hosted-<placement>` kind cluster and installs the engine, and `list-hives` answers Healthy.
+  Nothing contacts a platform host (cabinet, login, agent). `DevHostHandle.Stop()` stops the processes it started and
   removes exactly the kind clusters its placements created.
 
 Durable state: every record of the console lives in its own Postgres, the container `pragmatic-dev-postgres`
@@ -40,9 +44,9 @@ bash src/dev/dev-seed.sh                  # reads the host's capacity report thr
 bash src/dev/dev-down.sh                  # says what is left running
 ```
 
-Placing a hive needs the customer's account: `PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT` names the pre-registered cabinet
-account (the journey's register, pay and tenant legs make one) and the journey's `PRAGMATIC_JOURNEY_PASSWORD_SEED_FILE`
-and configuration (`src/journey/journey.config.json`) name the central login and cabinet it signs in at.
+Placing a hive needs an entitled client: the clients ledger's statement for `dev-client` (naming the admin
+`dev-customer-admin` of the local issuer) must have been delivered to the console's entitlements link first, as the live-loop
+stack's seed does for `e2e-client`.
 
 `~/.pragmatic/dev-stack/dev-info.txt` (outside every repository) holds the URLs.
 

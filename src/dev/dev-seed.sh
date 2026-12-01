@@ -25,7 +25,7 @@ SUMMARY="$(printf '%s' "$HOSTS" | node -e 'let s="";process.stdin.on("data",d=>s
 	echo "Pragmatic local dev host"
 	echo "  Platform admin panel : http://127.0.0.1:7000   (operator: admin@control-plane.test; password in $PW_FILE)"
 	echo "  Hosts                : $SUMMARY"
-	echo "  Place a hive         : dev-up.sh --place <tenant>  (the customer path: central login, cabinet start-enrolment, level hosted)"
+	echo "  Place a hive         : dev-up.sh --place <tenant>  (the customer API with a local central-login token, start-enrolment, level hosted)"
 } > "$INFO"
 echo "[seed] done -> $INFO"
 cat "$INFO"

@@ -1,60 +1,128 @@
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { after, before, describe, it } from 'node:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CabinetPlacementClient, KindCliRunner, OperatorHostAgentClient, type IAccountPages, type IHostRouteApi } from '../dev-host-adapters.js'
-import type { IJourneyPage } from '../../journey/drivers/journey-page.js'
+import { KindCliRunner, LocalConsolePlacementClient, OperatorHostAgentClient, type IHostRouteApi } from '../dev-host-adapters.js'
+import { LocalCentralLogin } from '../local-central-login.js'
+import type { ICentralLoginTokens } from '../dev-host.js'
+import { CustomerApiLink } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
+import { RepositoryRoots } from '../../stack/repository-roots.js'
+import { CentralLoginTokenVerifier } from '@pragmatic-tech-ai/pragmatic-identity-source-pragmatic'
 import type { IExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import { HostedClusters } from '../../journey/live/hosted-cluster.js'
 import { Waiter } from '../../journey/waiter.js'
 
-class FakePage
+/** Records every request the customer-API client posts and answers each operation from `answers`. */
+class FakePost
 {
-    public readonly Posts: { Op: string; Body: unknown }[] = []
+    public readonly Requests: { Url: string; Headers: Record<string, string>; Body: Record<string, unknown> }[] = []
 
-    public constructor(private readonly answers: Record<string, unknown>)
+    public constructor(private readonly answers: Record<string, unknown>, private readonly status: number = 200)
     {
     }
 
-    public async PostJson(op: string, body: unknown): Promise<unknown>
+    public Post = async (url: string, init: RequestInit): Promise<Response> =>
     {
-        this.Posts.push({ Op: op, Body: body })
-        return this.answers[op]
+        this.Requests.push({ Url: url, Headers: init.headers as Record<string, string>, Body: JSON.parse(String(init.body)) as Record<string, unknown> })
+        const operation = url.slice(url.lastIndexOf('/') + 1)
+        return new Response(JSON.stringify(this.status === 200 ? this.answers[operation] ?? {} : { code: 'not-signed-in' }), { status: this.status })
     }
 }
 
 class AdapterFx
 {
-    public static readonly Account = '/api/cabinet/account'
-    public static readonly Start = '/api/cabinet/start-enrolment'
-    public static readonly List = '/api/cabinet/list-hives'
+    public static readonly Base = 'http://127.0.0.1:7002'
+    public static readonly Prefix = 'http://127.0.0.1:7002/internal/customer/v1/'
+    public static readonly Secret = 'a'.repeat(64)
+    public static Folder = ''
 
-    public static Client(page: FakePage): CabinetPlacementClient
+    public static Client(fake: FakePost): LocalConsolePlacementClient
     {
-        const pages: IAccountPages = { AccountPage: async () => page as unknown as IJourneyPage }
-        return new CabinetPlacementClient(pages, 'Acme Customer', undefined as unknown as HostedClusters, new Waiter())
+        const tokens: ICentralLoginTokens = { MintAdminToken: async (subject, email) => 'token-for-' + subject + '-' + email }
+        return new LocalConsolePlacementClient(AdapterFx.Base, join(AdapterFx.Folder, 'customer-api-secret'), tokens, { Subject: 'admin-sub', Email: 'admin@e2e.test' }, 'e2e-client',
+            undefined as unknown as HostedClusters, new Waiter(), fake.Post)
     }
 }
 
-describe('CabinetPlacementClient', () =>
+before(() =>
 {
-    it('starts a Hosted enrolment for the tenant through the cabinet operations the cabinet client calls', async () =>
+    AdapterFx.Folder = mkdtempSync(join(tmpdir(), 'dev-host-adapters-'))
+    writeFileSync(join(AdapterFx.Folder, 'customer-api-secret'), AdapterFx.Secret)
+})
+
+after(() => rmSync(AdapterFx.Folder, { recursive: true, force: true }))
+
+describe('LocalConsolePlacementClient', () =>
+{
+    it('creates the missing tenant, then starts a Hosted enrolment, only against the local console\'s internal customer API', async () =>
     {
-        const page = new FakePage({ [AdapterFx.Account]: { Client: { ClientId: 'c1' } }, [AdapterFx.Start]: { PlacementId: 'plc1' } })
-        assert.equal(await AdapterFx.Client(page).StartHosted('acme'), 'plc1')
-        assert.deepEqual(page.Posts, [
-            { Op: AdapterFx.Account, Body: {} },
-            { Op: AdapterFx.Start, Body: { ClientId: 'c1', TenantId: 'acme', Level: 'hosted' } },
-        ])
+        const fake = new FakePost({ 'list-tenants': { Tenants: [] }, 'start-enrolment': { PlacementId: 'plc1' } })
+        assert.equal(await AdapterFx.Client(fake).StartHosted('e2e'), 'plc1')
+        assert.deepEqual(fake.Requests.map(request => request.Url), [AdapterFx.Prefix + 'list-tenants', AdapterFx.Prefix + 'create-tenant', AdapterFx.Prefix + 'start-enrolment'])
+        assert.deepEqual(fake.Requests[1]!.Body, { ClientId: 'e2e-client', TenantId: 'e2e', DisplayName: 'e2e' })
+        assert.deepEqual(fake.Requests[2]!.Body, { ClientId: 'e2e-client', TenantId: 'e2e', Level: 'hosted' })
+        for (const request of fake.Requests)
+        {
+            assert.ok(request.Url.startsWith(AdapterFx.Base + '/'), 'the local console only')
+            assert.ok(!request.Url.includes('pragmatic-tech.ai'))
+            assert.equal(request.Headers['authorization'], CustomerApiLink.CredentialFromSecret(Buffer.from(AdapterFx.Secret)).AuthorizationValue(), 'the link bearer')
+            assert.equal(request.Headers['x-pragmatic-customer-token'], 'token-for-admin-sub-admin@e2e.test', 'the customer admin\'s central-login token')
+        }
     })
 
-    it('reads list-hives as { Hives: [...] } and refuses an answer without a placement id', async () =>
+    it('does not create a tenant the client already has', async () =>
     {
-        const page = new FakePage({ [AdapterFx.Account]: { Client: { ClientId: 'c1' } }, [AdapterFx.List]: { Hives: [{ HiveId: 'hv1', Level: 'hosted', Health: 'healthy' }] }, [AdapterFx.Start]: {} })
-        const client = AdapterFx.Client(page)
-        assert.deepEqual(await client.ListHives(), [{ HiveId: 'hv1', Level: 'hosted', Health: 'healthy' }])
-        await assert.rejects(client.StartHosted('acme'), /placement id/)
+        const fake = new FakePost({ 'list-tenants': { Tenants: [{ TenantId: 'e2e' }] }, 'start-enrolment': { PlacementId: 'plc2' } })
+        await AdapterFx.Client(fake).StartHosted('e2e')
+        assert.deepEqual(fake.Requests.map(request => request.Url.slice(AdapterFx.Prefix.length)), ['list-tenants', 'start-enrolment'])
+    })
+
+    it('reads list-hives as { Hives: [...] }, and refuses an answer without a placement id or a refused call, naming the status and code', async () =>
+    {
+        const lists = new FakePost({ 'list-hives': { Hives: [{ HiveId: 'hv1', Level: 'hosted', Health: 'healthy' }] } })
+        assert.deepEqual(await AdapterFx.Client(lists).ListHives(), [{ HiveId: 'hv1', Level: 'hosted', Health: 'healthy' }])
+        assert.deepEqual(lists.Requests[0]!.Body, { ClientId: 'e2e-client', TenantId: null })
+        await assert.rejects(AdapterFx.Client(new FakePost({ 'list-tenants': { Tenants: [{ TenantId: 'e2e' }] }, 'start-enrolment': {} })).StartHosted('e2e'), /placement id/)
+        await assert.rejects(AdapterFx.Client(new FakePost({}, 401)).ListHives(), /list-hives answered status 401: not-signed-in/)
+    })
+})
+
+describe('LocalCentralLogin', () =>
+{
+    it('serves an https issuer whose tokens the console\'s own verifier accepts, over the CA it is configured with, and nobody else\'s', async () =>
+    {
+        const folder = mkdtempSync(join(tmpdir(), 'central-login-'))
+        const central = new LocalCentralLogin(folder)
+        try
+        {
+            const endpoint = await central.Start()
+            assert.equal(endpoint.Issuer, 'https://localhost:7004/realms/central')
+            const verifier = new CentralLoginTokenVerifier({ Issuer: endpoint.Issuer, Audience: endpoint.Audience, CaBundleFile: endpoint.CaFile })
+            const principal = await verifier.Verify(await central.MintAdminToken('admin-sub', 'admin@e2e.test'))
+            assert.equal(principal?.Subject, 'admin-sub')
+            assert.equal(principal?.Email, 'admin@e2e.test')
+            assert.equal(principal?.Issuer, endpoint.Issuer)
+        }
+        finally
+        {
+            await central.Close()
+            rmSync(folder, { recursive: true, force: true })
+        }
+    })
+})
+
+describe('the dev host is hermetic', () =>
+{
+    it('no source of the dev host or the live-loop stack names a platform host', () =>
+    {
+        for (const file of ['dev/dev-host.ts', 'dev/dev-host-adapters.ts', 'dev/local-central-login.ts', 'live-loop/live-loop-stack.ts'])
+        {
+            const text = readFileSync(join(RepositoryRoots.OwnRoot, 'src', file), 'utf8')
+            const code = text.split('\n').filter(line => !line.trimStart().startsWith('*') && !line.trimStart().startsWith('/*') && !line.trimStart().startsWith('//')).join('\n')
+            assert.ok(!code.includes('pragmatic-tech.ai'), file)
+            assert.ok(!code.includes('journey-config') && !code.includes('JourneyConfig') && !code.includes('cabinet-page'), file)
+        }
     })
 })
 

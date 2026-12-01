@@ -180,6 +180,7 @@ describe('LiveLoopStack.HostOptions', () =>
         assert.deepEqual(options, {
             StackDir: LiveLoopStackNames.StackDir, DataRoot: 'S:/data', DatabaseUrlFile: 'S:/url', OperatorEmail: 'op@t.io',
             OperatorPasswordFile: 'S:/op-pw', ConsoleEnv: { PRAGMATIC_ADMIN_ENTITLEMENTS_SECRET_FILE: 'S:/ent' },
+            CustomerClientId: 'e2e-client', CustomerAdminSubject: 'e2e-customer-admin', CustomerAdminEmail: 'admin@e2e.test',
         })
     })
 })

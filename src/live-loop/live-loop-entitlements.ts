@@ -1,4 +1,5 @@
 import type { InternalApiCredential } from '@pragmatic-tech-ai/pragmatic-app-host'
+import { DevHostNames } from '../dev/dev-host.js'
 import { CentralLoginSubject, ClientKind, EntitlementLimits, EntitlementState, EntitlementStatement, EntitlementsLink } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
 
 /** Where the stack's seed delivers the clients ledger's entitlement statement (the console's internal listener). */
@@ -20,8 +21,8 @@ export class LiveLoopEntitlements implements IEntitlementsLink
     public static readonly StatusOk = 200
     public static readonly PlanId = 'e2e'
     public static readonly FirstVersion = 1
-    /** A customer admin of the e2e client only: an e2e issuer, never the platform's central realm. */
-    public static readonly AdminIssuer = 'https://central.e2e.invalid/realms/e2e'
+    /** A customer admin of the e2e client only, signed in at the stack's own local central login (DevHost), never the platform's. */
+    public static readonly AdminIssuer = DevHostNames.CentralIssuer
     public static readonly AdminSubject = 'e2e-customer-admin'
     public static readonly AdminEmail = 'admin@e2e.test'
     /** One tenant and one hive, as the stack creates. */

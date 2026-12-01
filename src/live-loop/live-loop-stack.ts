@@ -8,8 +8,8 @@
  *     :7000 (operator) and :7002 (internal API, loopback), the platform edge on :7001 behind an https front on :7003, and the
  *     host agent enrolled with a dev host code, all started from the source of their repositories, state in the stack folder;
  *   - the clients ledger's entitlement statement for the e2e client (LiveLoopStackSeed);
- *   - one Hosted hive placed on that host through the customer path (DevHostHandle.PlaceHive: central login, the cabinet's
- *     `start-enrolment` at level `hosted`, the host agent builds the kind cluster `pragmatic-hosted-<placement>`), Healthy;
+ *   - one Hosted hive placed on that host through the customer path (DevHostHandle.PlaceHive: the local console's customer API,
+ *     `start-enrolment` at level `hosted` for the local central login's customer admin, the host agent builds the kind cluster `pragmatic-hosted-<placement>`), Healthy;
  *   - the placement's owner sign-in and development CA, read from its cluster (the one-time password stays the owner's).
  *
  * `up --sign-in realm` (the default) resolves the realm the hive's console names in /desktop/console, so Plexus signs in
@@ -24,9 +24,10 @@
  *
  * The services run from the sibling checkouts under PRAGMATIC_E2E_REPOS_DIR (default: the folder this repository sits in),
  * each with its own `npm ci` done: pragmatic-platform-admin, pragmatic-platform-edge, pragmatic-tenant-admin (for its portal)
- * and pragmatic-host-agent. Placing the hive signs in at the cabinet as the journey's hosted customer: the cabinet account
- * PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT names, with the journey's configuration and PRAGMATIC_JOURNEY_PASSWORD_SEED_FILE.
- * Requires docker, kind, kubectl and helm where the host agent runs (WSL, Linux), free host ports 7000-7003, and the
+ * and pragmatic-host-agent. The stack is hermetic: it runs its own central-login issuer (a local OIDC issuer on :7004 with its
+ * own development CA, which the console is configured to trust) and places the hive through the LOCAL console's customer API;
+ * no request goes to a platform host (cabinet, login, agent, website).
+ * Requires docker, kind, kubectl and helm where the host agent runs (WSL, Linux), free host ports 7000-7004, and the
  * Playwright Chromium browser.
  */
 import { spawn } from 'node:child_process'
@@ -306,9 +307,9 @@ export class LiveLoopStack
     private static readonly Steps = {
         Portals: '[stack] admin portals rebuilt (platform admin, tenant admin)',
         Postgres: '[stack] the console Postgres on 127.0.0.1:55434 (container pragmatic-e2e-postgres)',
-        Host: '[stack] dev host: console :7000 (infra target hosted), edge :7001 behind https :7003, host agent enrolled; waiting for its first capacity report',
+        Host: '[stack] dev host: local central login :7004, console :7000 (infra target hosted), edge :7001 behind https :7003, host agent enrolled; waiting for its first capacity report',
         Seed: '[stack] seed: the e2e client\'s ledger statement',
-        Place: '[stack] one Hosted hive placed through the customer path (central login, cabinet start-enrolment, level hosted), waiting for Healthy',
+        Place: '[stack] one Hosted hive placed through the local console\'s customer API (start-enrolment, level hosted) as the local central login\'s customer admin, waiting for Healthy',
         Owner: '[stack] the placement\'s owner sign-in and development CA read from its cluster',
         RealmSignIn: '[stack] realm sign-in: the hive console names its tenant realm in /desktop/console (Plexus signs in there as plexus)',
         Done: '[stack] up; descriptor written to ',
@@ -416,6 +417,9 @@ export class LiveLoopStack
             OperatorEmail: N.OperatorEmail,
             OperatorPasswordFile: operatorPasswordFile,
             ConsoleEnv: { ...L.ReleaseEnv(env), [L.EnvEntitlementsSecretFile]: entitlementsSecretFile },
+            CustomerClientId: N.ClientId,
+            CustomerAdminSubject: LiveLoopEntitlements.AdminSubject,
+            CustomerAdminEmail: LiveLoopEntitlements.AdminEmail,
         }
     }
 
@@ -697,7 +701,7 @@ export class LiveLoopStack
     {
         const L = LiveLoopStack
         const probe = new LoopbackPortProbe()
-        for (const port of [DevHostNames.OperatorPort, DevHostNames.InternalApiPort, DevHostNames.AgentChannelPort, DevHostNames.ChannelTlsPort])
+        for (const port of [DevHostNames.OperatorPort, DevHostNames.InternalApiPort, DevHostNames.AgentChannelPort, DevHostNames.ChannelTlsPort, DevHostNames.CentralLoginPort])
         {
             if (!await probe.Free(port))
             {

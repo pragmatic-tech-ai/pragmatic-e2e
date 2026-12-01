@@ -3,7 +3,7 @@ import { after, describe, it } from 'node:test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DevHost, DevHostReadyKind, DevHostServices, type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial } from '../dev-host.js'
+import { DevHost, DevHostNames, DevHostReadyKind, DevHostServices, type CentralLoginEndpoint, type DevHostOptions, type ICentralLogin, type DevHostSeams, type DevHostServiceSpec, type HiveView, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial } from '../dev-host.js'
 import { RepositoryRoots } from '../../stack/repository-roots.js'
 import { Waiter, type IJourneyClock } from '../../journey/waiter.js'
 
@@ -109,6 +109,27 @@ class FakePlacementClient implements IPlacementClient
     }
 }
 
+class FakeCentralLogin implements ICentralLogin
+{
+    public Closed = 0
+
+    public constructor(private readonly events: string[])
+    {
+    }
+
+    public async Start(): Promise<CentralLoginEndpoint>
+    {
+        this.events.push(DevHostFx.CentralStartEvent)
+        return { Issuer: DevHostNames.CentralIssuer, Audience: DevHostNames.CentralAudience, CaFile: DevHostFx.CentralCa }
+    }
+
+    public async Close(): Promise<void>
+    {
+        this.Closed += 1
+        this.events.push(DevHostFx.CentralCloseEvent)
+    }
+}
+
 class FakeRuntime implements IDevHostRuntime
 {
     public readonly Specs: DevHostServiceSpec[] = []
@@ -153,6 +174,9 @@ class DevHostFx
     public static readonly HivesEvent = 'list-hives'
     public static readonly ConsoleEvent = 'console-url'
     public static readonly CloseEvent = 'close-placement'
+    public static readonly CentralStartEvent = 'central-start'
+    public static readonly CentralCloseEvent = 'central-close'
+    public static readonly CentralCa = join(DevHostFx.StackDir, 'central-login-tls', 'ca.crt')
     public static readonly LaunchPrefix = 'launch '
     public static readonly StopPrefix = 'stop '
     public static readonly WritePrefix = 'write '
@@ -170,6 +194,9 @@ class DevHostFx
         OperatorEmail: 'op@t.io',
         OperatorPasswordFile: join(DevHostFx.StackDir, 'operator-password'),
         ConsoleEnv: {},
+        CustomerClientId: 'e2e-client',
+        CustomerAdminSubject: 'e2e-customer-admin',
+        CustomerAdminEmail: 'admin@e2e.test',
     }
 
     private static RootsFolder: string | undefined
@@ -180,6 +207,7 @@ class DevHostFx
     public readonly Runtime: FakeRuntime
     public readonly Hosts: FakeHostAgentClient
     public readonly Placement: FakePlacementClient
+    public readonly Central: FakeCentralLogin
 
     public constructor(hostAnswers: readonly (readonly HostReport[])[], hiveAnswers: readonly (readonly HiveView[])[], clusters: string[] = [DevHostFx.Customer])
     {
@@ -187,11 +215,12 @@ class DevHostFx
         this.Runtime = new FakeRuntime(this.Events)
         this.Hosts = new FakeHostAgentClient(this.Events, hostAnswers)
         this.Placement = new FakePlacementClient(this.Events, this.Kind, hiveAnswers)
+        this.Central = new FakeCentralLogin(this.Events)
     }
 
     public Seams(): DevHostSeams
     {
-        return { Hosts: this.Hosts, Kind: this.Kind, Placement: this.Placement, Runtime: this.Runtime }
+        return { Hosts: this.Hosts, Kind: this.Kind, Placement: this.Placement, Runtime: this.Runtime, CentralLogin: this.Central }
     }
 
     public Host(): DevHost
@@ -235,6 +264,7 @@ describe('DevHost.Start', () =>
         assert.equal(fx.Clock.Sleeps, 3)
         const launches = fx.Events.filter(event => event.startsWith(DevHostFx.LaunchPrefix))
         assert.deepEqual(launches, ['launch control-plane', 'launch edge', 'launch tls-front', 'launch host-agent'])
+        assert.ok(fx.Events.indexOf(DevHostFx.CentralStartEvent) < fx.Events.indexOf('launch control-plane'), 'the central login is up before the console that verifies its tokens')
         const agent = fx.Events.indexOf('launch host-agent')
         assert.ok(fx.Events.indexOf(DevHostFx.IssueEvent) < fx.Events.indexOf('write host-enrolment-code'))
         assert.ok(fx.Events.indexOf('write host-enrolment-code') < agent, 'the code file exists before the agent starts')
@@ -256,6 +286,21 @@ describe('DevHost.Start', () =>
         assert.equal(agent.Env.PRAGMATIC_HOST_ENROLMENT_CODE_FILE, join(DevHostFx.StackDir, 'host-enrolment-code'))
         assert.equal(agent.Env.NODE_EXTRA_CA_CERTS, join(DevHostFx.StackDir, 'channel-tls', 'ca.crt'))
         assert.ok(!JSON.stringify(agent.Env).includes(DevHostFx.Code), 'the code travels in its file, never in the environment')
+    })
+
+    it('configures the console with the LOCAL central login (issuer, audience, CA) and the customer API link, never a platform address', async () =>
+    {
+        const fx = new DevHostFx([[DevHostFx.Reported]], [])
+        await fx.Host().Start()
+        const env = (fx.Runtime.Specs.find(spec => spec.Name === 'control-plane') as DevHostServiceSpec).Env
+        assert.equal(env.PRAGMATIC_ADMIN_CENTRAL_ISSUER, 'https://localhost:7004/realms/central')
+        assert.equal(env.PRAGMATIC_ADMIN_CENTRAL_AUDIENCE, 'pragmatic-cabinet')
+        assert.equal(env.PRAGMATIC_ADMIN_OIDC_CA_BUNDLE, DevHostFx.CentralCa)
+        assert.equal(env.PRAGMATIC_ADMIN_CUSTOMER_API_SECRET_FILE, join(DevHostFx.StackDir, 'customer-api-secret'))
+        assert.ok(fx.Runtime.Secrets.has('customer-api-secret'))
+        const settings = fx.Runtime.Specs.flatMap(spec => Object.entries(spec.Env).filter(([name]) => name.startsWith('PRAGMATIC_ADMIN_CENTRAL') || name.startsWith('PRAGMATIC_HOST_') || name === 'PRAGMATIC_EDGE_ADMIN_URL'))
+        assert.ok(settings.length > 0)
+        assert.ok(settings.every(([, value]) => !String(value).includes('pragmatic-tech.ai')), 'no setting the stack makes names a platform host')
     })
 
     it('gives up naming the first capacity report when the host agent never reports', async () =>
@@ -304,6 +349,7 @@ describe('DevHostHandle.Stop', () =>
         assert.equal(fx.Placement.Closed, 1)
         const stops = fx.Events.filter(event => event.startsWith(DevHostFx.StopPrefix))
         assert.deepEqual(stops, ['stop host-agent', 'stop tls-front', 'stop edge', 'stop control-plane'], 'the agent first, the console last')
+        assert.equal(fx.Central.Closed, 1, 'the local central login goes with the host')
     })
 
     it('deletes nothing when no hive was placed, and a second Stop is a no-op', async () =>
@@ -332,6 +378,7 @@ describe('DevHostServices', () =>
     it('refuses to build a service whose repository is not checked out, naming it', () =>
     {
         const services = new DevHostServices(new RepositoryRoots(join(RepositoryRoots.OwnRoot, 'no-such-folder')), DevHostFx.Options)
-        assert.throws(() => services.Console({}, join(DevHostFx.StackDir, 'secret')), /pragmatic-platform-admin/)
+        const central = { Issuer: DevHostNames.CentralIssuer, Audience: DevHostNames.CentralAudience, CaFile: DevHostFx.CentralCa }
+        assert.throws(() => services.Console({}, join(DevHostFx.StackDir, 'secret'), join(DevHostFx.StackDir, 'customer'), central), /pragmatic-platform-admin/)
     })
 })

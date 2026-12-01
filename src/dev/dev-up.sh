@@ -4,11 +4,14 @@
 # pragmatic-host-agent. It is the Hosted path of production on one machine (src/dev/dev-host.ts):
 #   - operator (platform admin) panel  : http://127.0.0.1:7000    (loopback; infra target hosted)
 #   - the platform edge's agent channel: http://127.0.0.1:7001, and its https front https://localhost:7003 (the host agent's channel)
+#   - a local central-login issuer     : https://localhost:7004   (the platform's customer realm for this stack)
 #   - the host agent, enrolled with a dev host code, reporting its capacity to the console
 #   - the console's own Postgres       : 127.0.0.1:55433          (container pragmatic-dev-postgres)
-# A hive is placed on this host the way a customer asks for one (central login, the cabinet's start-enrolment at level
-# hosted): `dev-up.sh --place <tenant>` needs PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT (the pre-registered cabinet account) and the
-# journey's PRAGMATIC_JOURNEY_PASSWORD_SEED_FILE. There is no operator placement route and no local kind hive.
+# A hive is placed on this host the way a customer asks for one (a central-login token and the console's customer API
+# start-enrolment at level hosted): `dev-up.sh --place <tenant>`. The stack is hermetic: its own central-login issuer
+# (https://localhost:7004, a development CA the console trusts) and the local console; no platform host is contacted. The
+# client dev-client needs an entitlement statement from the clients ledger first. There is no operator placement route
+# and no local kind hive.
 # Durable state: the Postgres volume pragmatic-dev-postgres-data and the data folder PRAGMATIC_DEV_DATA_ROOT (default
 # ~/.pragmatic/dev-stack/data: keys, the database password and URL file, the operator password file), never a folder inside a
 # repository. The host's own files (logs, pids, host state, the channel certificate) are in ~/.pragmatic/dev-stack/host.
