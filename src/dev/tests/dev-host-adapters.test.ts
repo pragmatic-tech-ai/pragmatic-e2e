@@ -3,7 +3,7 @@ import { after, before, describe, it } from 'node:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { KindCliRunner, LocalConsolePlacementClient, OperatorHostAgentClient, type IHostRouteApi } from '../dev-host-adapters.js'
+import { KindCliRunner, LocalConsolePlacementClient, OperatorHostAgentClient, OperatorReleaseCatalogue, type IHostRouteApi } from '../dev-host-adapters.js'
 import { LocalCentralLogin } from '../local-central-login.js'
 import type { ICentralLoginTokens } from '../dev-host.js'
 import { CustomerApiLink } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
@@ -145,6 +145,53 @@ describe('OperatorHostAgentClient', () =>
             assert.equal(await client.IssueEnrolmentCode(), 'abc')
             assert.deepEqual(await client.ListHosts(), [{ Id: 'h1', Machine: 'dev-host', LastReportAt: null, FreeSlots: 0, Health: null }])
             assert.deepEqual(logins, [['op@t.io', 'secret-pw']], 'one sign-in for both calls')
+        }
+        finally
+        {
+            rmSync(folder, { recursive: true, force: true })
+        }
+    })
+})
+
+describe('OperatorReleaseCatalogue', () =>
+{
+    it('signs in from the password file and POSTs the refresh route', async () =>
+    {
+        const folder = mkdtempSync(join(tmpdir(), 'dev-host-rel-'))
+        try
+        {
+            const passwordFile = join(folder, 'pw')
+            writeFileSync(passwordFile, 'secret-pw\n')
+            const calls: string[] = []
+            const logins: string[][] = []
+            const api: IHostRouteApi = {
+                Login: async (email, password) => { logins.push([email, password]) },
+                Call: async (method, path) => { calls.push(method + ' ' + path); return { status: 200, body: {} } },
+                CallJson: async () => ({ status: 200, json: undefined }),
+            }
+            await new OperatorReleaseCatalogue(api, 'op@t.io', passwordFile).Refresh()
+            assert.deepEqual(logins, [['op@t.io', 'secret-pw']])
+            assert.deepEqual(calls, ['POST /api/releases/refresh'])
+        }
+        finally
+        {
+            rmSync(folder, { recursive: true, force: true })
+        }
+    })
+
+    it('fails, naming the catalogue and the credential setting, when the refresh answers 409', async () =>
+    {
+        const folder = mkdtempSync(join(tmpdir(), 'dev-host-rel-'))
+        try
+        {
+            const passwordFile = join(folder, 'pw')
+            writeFileSync(passwordFile, 'secret-pw\n')
+            const api: IHostRouteApi = {
+                Login: async () => {},
+                Call: async () => ({ status: 409, body: {} }),
+                CallJson: async () => ({ status: 409, json: undefined }),
+            }
+            await assert.rejects(new OperatorReleaseCatalogue(api, 'op@t.io', passwordFile).Refresh(), /release catalogue.*status 409.*PRAGMATIC_RELEASE_CREDENTIAL_FILE/s)
         }
         finally
         {

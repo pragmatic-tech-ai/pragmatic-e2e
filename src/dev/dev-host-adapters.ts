@@ -20,7 +20,7 @@ import { WaitObservation, Waiter } from '../journey/waiter.js'
 import { LocalCentralLogin } from './local-central-login.js'
 import {
     DevHostNames, DevHostReadyKind,
-    type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type ICentralLoginTokens, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial,
+    type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type ICentralLoginTokens, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IReleaseCatalogue, type IRunningService, type TlsMaterial,
 } from './dev-host.js'
 
 /** The operator API the host routes need (OperatorApiClient is one). */
@@ -90,6 +90,49 @@ export class OperatorHostAgentClient implements IHostAgentClient
     private async SignIn(): Promise<void>
     {
         const C = OperatorHostAgentClient
+        if (!this.signedIn)
+        {
+            await this.api.Login(this.email, readFileSync(this.passwordFile, C.Utf8).trim())
+            this.signedIn = true
+        }
+    }
+}
+
+/**
+ * The operator's release catalogue: `POST /api/releases/refresh`, signed in with the operator's password file. A Hosted
+ * placement installs a verified release and the scheduler holds a request until one is offered, so the dev host refreshes
+ * the catalogue before it places; a refused refresh (no credential configured) fails loudly instead of a silent timeout.
+ */
+export class OperatorReleaseCatalogue implements IReleaseCatalogue
+{
+    private static readonly MethodPost = 'POST'
+    private static readonly RefreshPath = '/api/releases/refresh'
+    private static readonly StatusOk = 200
+    private static readonly StatusConflict = 409
+    private static readonly RefusedPrefix = 'the dev host could not refresh its release catalogue (a Hosted placement needs a verified release); POST /api/releases/refresh answered status '
+    private static readonly NotConfiguredHint = ' (409 means the console has no release catalogue configured — set PRAGMATIC_RELEASE_CREDENTIAL_FILE to a GHCR read credential)'
+    private static readonly Utf8 = 'utf8'
+
+    private signedIn = false
+
+    public constructor(private readonly api: IHostRouteApi, private readonly email: string, private readonly passwordFile: string)
+    {
+    }
+
+    public async Refresh(): Promise<void>
+    {
+        const C = OperatorReleaseCatalogue
+        await this.SignIn()
+        const answer = await this.api.Call(C.MethodPost, C.RefreshPath)
+        if (answer.status !== C.StatusOk)
+        {
+            throw new Error(C.RefusedPrefix + String(answer.status) + (answer.status === C.StatusConflict ? C.NotConfiguredHint : ''))
+        }
+    }
+
+    private async SignIn(): Promise<void>
+    {
+        const C = OperatorReleaseCatalogue
         if (!this.signedIn)
         {
             await this.api.Login(this.email, readFileSync(this.passwordFile, C.Utf8).trim())
@@ -410,6 +453,7 @@ export class DevHostAdapters
                 { Subject: options.CustomerAdminSubject, Email: options.CustomerAdminEmail }, options.CustomerClientId, new HostedClusters(runner, runner), new Waiter()),
             Runtime: new NodeDevHostRuntime(options.StackDir),
             CentralLogin: central,
+            Releases: new OperatorReleaseCatalogue(new OperatorApiClient(DevHostNames.OperatorBase), options.OperatorEmail, options.OperatorPasswordFile),
         }
     }
 

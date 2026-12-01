@@ -83,6 +83,13 @@ export interface ICentralLogin
     Close(): Promise<void>
 }
 
+/** Seam (f): the operator's release catalogue — a Hosted placement installs a verified release, so the catalogue must offer one. */
+export interface IReleaseCatalogue
+{
+    /** Refreshes the catalogue from the registry so a verified release is offered; rejects, naming the catalogue, when the refresh is refused. */
+    Refresh(): Promise<void>
+}
+
 /** Signs the customer admin's central-login ID token. */
 export interface ICentralLoginTokens
 {
@@ -122,6 +129,7 @@ export interface DevHostSeams
     readonly Placement: IPlacementClient
     readonly Runtime: IDevHostRuntime
     readonly CentralLogin: ICentralLogin
+    readonly Releases: IReleaseCatalogue
 }
 
 /** How the runtime knows a service is up. */
@@ -531,6 +539,7 @@ export class DevHostHandle
     public async PlaceHive(tenant: string): Promise<PlacedHive>
     {
         const H = DevHostHandle
+        await this.seams.Releases.Refresh()
         const placement = await this.seams.Placement.StartHosted(tenant)
         try
         {

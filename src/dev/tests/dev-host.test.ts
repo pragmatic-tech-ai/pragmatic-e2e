@@ -3,7 +3,7 @@ import { after, describe, it } from 'node:test'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DevHost, DevHostNames, DevHostReadyKind, DevHostServices, type CentralLoginEndpoint, type DevHostOptions, type ICentralLogin, type DevHostSeams, type DevHostServiceSpec, type HiveView, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial } from '../dev-host.js'
+import { DevHost, DevHostNames, DevHostReadyKind, DevHostServices, type CentralLoginEndpoint, type DevHostOptions, type ICentralLogin, type IReleaseCatalogue, type DevHostSeams, type DevHostServiceSpec, type HiveView, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IRunningService, type TlsMaterial } from '../dev-host.js'
 import { RepositoryRoots } from '../../stack/repository-roots.js'
 import { Waiter, type IJourneyClock } from '../../journey/waiter.js'
 
@@ -160,6 +160,26 @@ class FakeRuntime implements IDevHostRuntime
     }
 }
 
+/** The release catalogue: Refresh logs an event; a given failure makes it reject (a refused refresh). */
+class FakeReleaseCatalogue implements IReleaseCatalogue
+{
+    public Refreshes = 0
+
+    public constructor(private readonly events: string[], private readonly failure?: Error)
+    {
+    }
+
+    public async Refresh(): Promise<void>
+    {
+        this.Refreshes += 1
+        this.events.push(DevHostFx.RefreshEvent)
+        if (this.failure !== undefined)
+        {
+            throw this.failure
+        }
+    }
+}
+
 class DevHostFx
 {
     public static readonly StackDir = join(RepositoryRoots.OwnRoot, 'stack-dir-for-test')
@@ -176,6 +196,7 @@ class DevHostFx
     public static readonly CloseEvent = 'close-placement'
     public static readonly CentralStartEvent = 'central-start'
     public static readonly CentralCloseEvent = 'central-close'
+    public static readonly RefreshEvent = 'refresh-catalogue'
     public static readonly CentralCa = join(DevHostFx.StackDir, 'central-login-tls', 'ca.crt')
     public static readonly LaunchPrefix = 'launch '
     public static readonly StopPrefix = 'stop '
@@ -208,19 +229,21 @@ class DevHostFx
     public readonly Hosts: FakeHostAgentClient
     public readonly Placement: FakePlacementClient
     public readonly Central: FakeCentralLogin
+    public readonly Releases: FakeReleaseCatalogue
 
-    public constructor(hostAnswers: readonly (readonly HostReport[])[], hiveAnswers: readonly (readonly HiveView[])[], clusters: string[] = [DevHostFx.Customer])
+    public constructor(hostAnswers: readonly (readonly HostReport[])[], hiveAnswers: readonly (readonly HiveView[])[], clusters: string[] = [DevHostFx.Customer], releaseFailure?: Error)
     {
         this.Kind = new FakeKind(clusters)
         this.Runtime = new FakeRuntime(this.Events)
         this.Hosts = new FakeHostAgentClient(this.Events, hostAnswers)
         this.Placement = new FakePlacementClient(this.Events, this.Kind, hiveAnswers)
         this.Central = new FakeCentralLogin(this.Events)
+        this.Releases = new FakeReleaseCatalogue(this.Events, releaseFailure)
     }
 
     public Seams(): DevHostSeams
     {
-        return { Hosts: this.Hosts, Kind: this.Kind, Placement: this.Placement, Runtime: this.Runtime, CentralLogin: this.Central }
+        return { Hosts: this.Hosts, Kind: this.Kind, Placement: this.Placement, Runtime: this.Runtime, CentralLogin: this.Central, Releases: this.Releases }
     }
 
     public Host(): DevHost
@@ -335,6 +358,23 @@ describe('DevHostHandle.PlaceHive', () =>
         const handle = await fx.Host().Start()
         await assert.rejects(handle.PlaceHive('acme'), /Healthy/)
         assert.ok(!fx.Events.includes(DevHostFx.ConsoleEvent))
+    })
+
+    it('refreshes the release catalogue before requesting the placement', async () =>
+    {
+        const fx = new DevHostFx([[DevHostFx.Reported]], [[], [DevHostFx.Pending], [DevHostFx.Healthy]])
+        const handle = await fx.Host().Start()
+        await handle.PlaceHive('acme')
+        assert.equal(fx.Releases.Refreshes, 1)
+        assert.ok(fx.Events.indexOf(DevHostFx.RefreshEvent) < fx.Events.indexOf(DevHostFx.StartEvent), 'the catalogue is refreshed before the placement is requested (the scheduler offers no release otherwise)')
+    })
+
+    it('fails, naming the catalogue, when the refresh is refused, and requests no placement', async () =>
+    {
+        const fx = new DevHostFx([[DevHostFx.Reported]], [[DevHostFx.Healthy]], [DevHostFx.Customer], new Error('the dev host could not refresh its release catalogue'))
+        const handle = await fx.Host().Start()
+        await assert.rejects(handle.PlaceHive('acme'), /could not refresh its release catalogue/)
+        assert.deepEqual(fx.Placement.Started, [], 'no placement is requested when the catalogue offers no release')
     })
 })
 
