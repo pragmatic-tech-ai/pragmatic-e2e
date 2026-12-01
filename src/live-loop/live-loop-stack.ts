@@ -451,10 +451,22 @@ export class LiveLoopStack
         const operatorPasswordFile = join(N.StackDir, L.OperatorPasswordFileName)
         writeFileSync(operatorPasswordFile, operatorPassword, { encoding: L.Utf8, mode: L.OwnerOnlyMode })
         await this.RequireFreePorts()
+        // The host agent's identity is enrolled with ONE platform database: a state directory of an earlier run would be refused.
+        L.ClearHostState(process.env)
         console.log(L.Steps.Postgres)
         const databaseUrlFile = await this.StartConsolePostgres()
         const entitlementsSecretFile = this.WriteSecret(L.EntitlementsSecretFileName)
         return L.HostOptions(dataRoot, databaseUrlFile, operatorPasswordFile, entitlementsSecretFile, process.env)
+    }
+
+    /** Removes the host agent's state directory this stack was told to keep apart (PRAGMATIC_E2E_HOST_STATE_DIR); the default one is in the stack folder. */
+    public static ClearHostState(env: NodeJS.ProcessEnv): void
+    {
+        const dir = LiveLoopStack.HostStateDirOf(env)
+        if (dir !== undefined)
+        {
+            rmSync(dir, { recursive: true, force: true })
+        }
     }
 
     /** Removes the console's Postgres container (the one `PrepareHost` made, by its exact name) with its volume. */
@@ -609,6 +621,7 @@ export class LiveLoopStack
             await this.BestEffort(() => new KindCliRunner().DeleteCluster(cluster))
         }
         await this.BestEffort(async () => new HostedClusters(new NodeProcessRunner(), new NodeProcessRunner()).Aliases.Remove())
+        await this.BestEffort(async () => L.ClearHostState(process.env))
         if (LiveLoopStack.IsStackFolder(N.StackDir))
         {
             await this.BestEffort(async () => rmSync(N.StackDir, { recursive: true, force: true }))
