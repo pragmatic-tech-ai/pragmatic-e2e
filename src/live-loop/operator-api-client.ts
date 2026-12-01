@@ -51,6 +51,26 @@ export class OperatorApiClient implements IOperatorApi
 
     public async Call(method: string, path: string, body?: unknown): Promise<ApiAnswer>
     {
+        const sent = await this.Send(method, path, body)
+        return { status: sent.status, body: OperatorApiClient.ParseObject(sent.text) }
+    }
+
+    /** The same call answering the body as any JSON value (a list route answers an array), undefined when it is not JSON. */
+    public async CallJson(method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }>
+    {
+        const sent = await this.Send(method, path, body)
+        try
+        {
+            return { status: sent.status, json: JSON.parse(sent.text) as unknown }
+        }
+        catch
+        {
+            return { status: sent.status, json: undefined }
+        }
+    }
+
+    private async Send(method: string, path: string, body?: unknown): Promise<{ status: number; text: string }>
+    {
         const C = OperatorApiClient
         const headers: Record<string, string> = {}
         if (body !== undefined)
@@ -62,7 +82,7 @@ export class OperatorApiClient implements IOperatorApi
             headers[C.CookieHeader] = this.cookie
         }
         const response = await fetch(this.baseUrl + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-        return { status: response.status, body: OperatorApiClient.ParseObject(await response.text()) }
+        return { status: response.status, text: await response.text() }
     }
 
     /** The body as a JSON object, or undefined for an empty, non-JSON or non-object body. */

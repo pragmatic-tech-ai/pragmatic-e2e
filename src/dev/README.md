@@ -1,96 +1,56 @@
-# Local durable dev deployment
+# Local durable dev host
 
-A persistent, production-faithful-HTTPS local stack: the platform (operator) admin panel, a tenant
-admin panel over TLS on a real subdomain, and a seeded tenant with a local hive.
+A persistent local stack on the Hosted path of production (C5.3): the platform (operator) admin console, the platform edge,
+and a host agent that enrols with a dev host code and reports its capacity. A hive is placed on it the way a customer asks
+for one, never by an operator and never on a local kind cluster of the console's.
 
-The console runs from the `pragmatic-platform-admin` checkout and serves the tenant portal of the
-`pragmatic-tenant-admin` checkout; both sit in `PRAGMATIC_E2E_REPOS_DIR` (default: the folder this repository sits
-in), each with `npm ci` done and the tenant portal built (`npm run build` in `tenant-portal/`). The console runs in
-role `admin`; the agent channel is the platform edge's (`pragmatic-platform-edge`), which this stack does not start.
+`src/dev/dev-host.ts` (class `DevHost`) starts every service from the source of its own repository in
+`PRAGMATIC_E2E_REPOS_DIR` (default: the folder this repository sits in), each with `npm ci` done:
+`pragmatic-platform-admin` (the console, role `admin`, `PRAGMATIC_ADMIN_INFRA_TARGET=hosted`), `pragmatic-platform-edge`
+(the agent channel) and `pragmatic-host-agent`. Run it where the host agent runs (WSL or Linux: its state directory is a
+POSIX path).
 
 ## Topology
 
-- **Platform admin panel (operator):** `http://127.0.0.1:7000` — loopback, as in production (the operator
-  plane is loopback-only by design). Operator: `admin@control-plane.test` / `dev-admin-pw`.
-- **Tenant admin panel:** `https://acme.lvh.me` — a Caddy container terminates TLS on `:443` with the local
-  dev CA and reverse-proxies to the tenant plane on `:7100`. `*.lvh.me` resolves to `127.0.0.1` via public DNS,
-  so every tenant subdomain works with no hosts-file edits.
-- **Tenant IdP:** each tenant runs its own `pragmatic-idp` container (acme: `https://host.docker.internal:12100`) from
-  the `pragmatic-tenant-idp:dev` image, the realm sign-in service, with a `postgres:17.12-trixie` companion on its network namespace (its own database; the
-  password and URL files live in the IdP's data volume; removing the IdP's volume removes the companion's too).
-  Login redirects from the tenant panel land on it.
-- **Local hive:** `acme-hive` (`backend=local, mode=attach`) bound to tenant `acme`, on the dev kind cluster
-  `pragmatic-dev` (context `kind-pragmatic-dev`). `dev-up.sh` creates it when missing and loads the dev images (below),
-  `registry:2` and `postgres:16` onto its node on every run, so a rebuilt image reaches the hive. It maps no host
-  port, so it runs beside Caddy and the live-loop e2e cluster. Docker Desktop's built-in Kubernetes is not used; you can
-  turn it off. Manage the cluster on its own with `npx tsx src/dev/dev-cluster.ts up|down` from this repository (needs
-  `kind` on PATH). A hive seeded before this change keeps its stored settings: one without a `configRef` now lands on
-  `kind-pragmatic-dev`, but a `registry.mode` of `provision` still points its workloads at `localhost:5000`, which a kind
-  node cannot reach. Recreate such a hive with `registry.mode` `attach` (re-running `dev-seed.sh` does not
-  replace an existing hive).
+- **Platform admin panel (operator):** `http://127.0.0.1:7000`, loopback as in production. Operator
+  `admin@control-plane.test`; the password is a per-machine random one in `<data folder>/operator-password` (owner-only).
+- **Platform edge:** the agent channel on `http://127.0.0.1:7001`, answered through the console's internal API (`:7002`,
+  loopback). The host agent requires an https channel, so a TLS front (`https://localhost:7003`, a development
+  certificate under `~/.pragmatic/dev-stack/host/channel-tls`, trusted by the agent through `NODE_EXTRA_CA_CERTS`) relays to it.
+- **Host agent:** enrolled with a one-time host code (`POST /api/hosts/enrolment-code`, written to an owner-only file, never
+  an environment variable); `DevHost.Start` waits for its first capacity report (`GET /api/hosts`: a report and a free slot).
+- **Hives:** `DevHostHandle.PlaceHive(tenant)` drives the production customer path (central login, the cabinet's
+  `start-enrolment` at level `hosted`, the host agent builds the `pragmatic-hosted-<placement>` kind cluster and installs the
+  engine) and answers once the cabinet lists the hive Healthy. `DevHostHandle.Stop()` stops the processes it started and
+  removes exactly the kind clusters its placements created.
 
-Durable state: every record of the console (tenants, clients, hives, the IdP registry, operators, sessions, the
-activity log) lives in its own Postgres, the container `pragmatic-dev-postgres` (`127.0.0.1:55433`, database
-`platform_admin`, volume `pragmatic-dev-postgres-data`) that `dev-up.sh` starts. The data folder
-`PRAGMATIC_DEV_DATA_ROOT` (default `~/.pragmatic/dev-stack/data`, outside every repository) keeps what stays on files:
-the master key, public keys, the development CA, environment bundles, and the database password and URL file
-(`postgres/`). A data folder from before the database is imported once by `dev-up.sh` (pragmatic-platform-admin's
-`src/bin/pragmatic-admin-import.ts`; its JSON files are left as they are).
-
-The Caddy TLS material (`lvh.crt`, `lvh.key`, `dev-ca.crt`) lives in `~/.pragmatic/dev-stack/certs`.
-
-Coming from pragmatic-server: the stack used to keep these at `pragmatic-server/admin/control-plane/data` and
-`pragmatic-server/admin/control-plane/dev/certs`. Move them to `~/.pragmatic/dev-stack/data` and
-`~/.pragmatic/dev-stack/certs` once (or point `PRAGMATIC_DEV_DATA_ROOT` at the data folder) before the first
-`dev-up.sh`; the database volume is the same. Stop and restart anytime — state (and the IdP
-container + volume) persists. To start over, remove the container and `docker volume rm pragmatic-dev-postgres-data`.
-
-## Dev images
-
-The console runs each platform app from its own locally built image in local mode (pragmatic-platform-admin's
-`DevPlatformImages`): `pragmatic-env-server:dev` (the env server, the name the tenant plane gives every environment),
-`pragmatic-ui-unpack:dev`, `pragmatic-hive-agent:dev`, `pragmatic-tenant-admin:dev`, `pragmatic-tenant-idp:dev` and
-`pragmatic-postgres:local`. `dev-up.sh` bakes them first, each from its container repository's own `docker-bake.hcl`
-(two steps: `components`, then the image, `--load`ed under the dev tag), from the checkouts in
-`PRAGMATIC_E2E_REPOS_DIR`, so uncommitted edits are in the image. The bake reads packages with the `.npmrc`
-`PRAGMATIC_E2E_NPMRC` names (default `~/.npmrc`), as a BuildKit secret only, for `linux/amd64`. The builder reads the
-image names from the pinned pragmatic-platform-admin sources, so run `npm ci` and `npm run siblings` in this repository
-first. Bake them on their own, or only some (any release app's repository can be named):
-
-```bash
-npx tsx src/dev/dev-images.ts                                          # the six the dev stack runs
-npx tsx src/dev/dev-images.ts pragmatic-env-server pragmatic-ui-unpack # only these
-```
-
-`PRAGMATIC_DEV_SKIP_IMAGE_BAKE=1 bash src/dev/dev-up.sh` skips the bake (the dev cluster then refuses a missing image,
-naming the command that bakes it).
-
-## First-time setup (once)
-
-1. **Trust the Caddy dev CA** (needs Administrator — the one step the harness can't do for you):
-   open an elevated PowerShell and run `trust-ca.ps1`. It trusts the Caddy `*.lvh.me` CA so the browser accepts
-   the tenant panel's TLS without warnings.
-2. **Trust the acme IdP CA** (no elevation) after `dev-seed.sh` has provisioned acme: run `dev-ca-trust.ps1`
-   with `-CaFile %USERPROFILE%\.pragmatic\dev-stack\data\idp\acme\tls\ca.crt -Install` (see "Local platform IdP certificates").
-   Restart the browser afterward.
+Durable state: every record of the console lives in its own Postgres, the container `pragmatic-dev-postgres`
+(`127.0.0.1:55433`, database `platform_admin`, volume `pragmatic-dev-postgres-data`) that `dev-up.sh` starts. The data
+folder `PRAGMATIC_DEV_DATA_ROOT` (default `~/.pragmatic/dev-stack/data`, outside every repository) keeps what stays on files:
+the master key, public keys, the database password and URL file (`postgres/`) and the operator password file. The host's
+own files (logs, pid files, the agent's state, the channel certificate) are in `~/.pragmatic/dev-stack/host`. To start
+over, remove the container and `docker volume rm pragmatic-dev-postgres-data`.
 
 ## Run
 
 ```bash
-bash src/dev/dev-up.sh     # starts Caddy (:443) + the console (foreground)
-bash src/dev/dev-seed.sh   # (first run only) seeds client + tenant acme + local hive; writes dev-info.txt
-bash src/dev/dev-down.sh   # stops the Caddy proxy (Ctrl-C the dev-up terminal to stop the console)
+bash src/dev/dev-up.sh                    # Postgres, then the dev host (foreground); Ctrl-C stops it
+bash src/dev/dev-up.sh --place acme       # also places a hive for tenant acme through the customer path
+bash src/dev/dev-seed.sh                  # reads the host's capacity report through the operator API; writes dev-info.txt
+bash src/dev/dev-down.sh                  # says what is left running
 ```
 
-`~/.pragmatic/dev-stack/dev-info.txt` (outside every repository) holds the URLs and the one-time tenant-owner password captured at provision time.
-Log into the tenant panel at `https://acme.lvh.me` as `owner@acme.test` with that password.
+Placing a hive needs the customer's account: `PRAGMATIC_DEV_HOST_CUSTOMER_CLIENT` names the pre-registered cabinet
+account (the journey's register, pay and tenant legs make one) and the journey's `PRAGMATIC_JOURNEY_PASSWORD_SEED_FILE`
+and configuration (`src/journey/journey.config.json`) name the central login and cabinet it signs in at.
+
+`~/.pragmatic/dev-stack/dev-info.txt` (outside every repository) holds the URLs.
 
 ## Dev tradeoffs (vs production)
 
-- The session cookies are **not** `Secure`-flagged, because the operator panel is served over loopback HTTP
-  (one shared secure-cookie flag drives both planes). They still work over the tenant panel's HTTPS. To make
-  them `Secure`, front the operator plane with TLS too and set `PRAGMATIC_ADMIN_SECURE_COOKIE=true`.
-- TLS uses a local dev CA (not a public one); hence the one-time `trust-ca.ps1` step.
+- The operator session cookie is **not** `Secure`-flagged, because the operator panel is served over loopback HTTP. To
+  make it `Secure`, front the operator plane with TLS and set `PRAGMATIC_ADMIN_SECURE_COOKIE=true`.
+- TLS uses a local dev CA (not a public one).
 - Each additional tenant gets its own IdP CA under `<data folder>/idp/<tenant>/tls/ca.crt` (the data folder is
   `PRAGMATIC_DEV_DATA_ROOT`, default `~/.pragmatic/dev-stack/data`). It is name-constrained to
   the DNS names `host.docker.internal` and `localhost` with every IP address excluded (an older one: see "Local platform
