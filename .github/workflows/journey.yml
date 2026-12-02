@@ -2,15 +2,21 @@
 #
 # This is deliberately NOT part of ci.yml and does NOT run on ubuntu-latest: the journey drives the real platform as a
 # synthetic customer and needs hive-laptop's WSL/kind/helm/kubectl, the host agent (for the Hosted path's single slot),
-# Playwright Chromium + Electron (xvfb), the siblings checkout, and the test-only credential files under
-# C:\Users\visor\.pragmatic\journey\. So it must run on a SELF-HOSTED runner registered on hive-laptop in the WSL
-# `hive` distro (label `hive-laptop`). That runner does not exist yet — until it is registered and one manual run is
-# green, this workflow is manual-dispatch only (the weekly `schedule` below stays commented). It spends Paddle sandbox
-# + Identity Platform quota + a journey.pragmatic-lab.com TXT per run, so it is weekly, never on push.
+# Playwright Chromium (xvfb), the external Plexus checkout (PRAGMATIC_PLEXUS_REPO), and the test-only credential files
+# under C:\Users\visor\.pragmatic\journey\. So it runs on the SELF-HOSTED runner registered on hive-laptop in the WSL
+# `hive` distro (systemd service, label `hive-laptop`). It spends Paddle sandbox + Identity Platform quota + a
+# journey.pragmatic-lab.com TXT per run, so it is weekly, never on push.
 #
-# The Hosted path needs the one Hosted slot held by the live staff hive; a scheduled run must stand it down and restore
-# it (agent recipe `journey-hosted-slot-window-procedure`) — wire that into the runner's pre/post steps before enabling
-# the schedule, or run `--paths enrolled,delegated` on the schedule and the Hosted path by manual dispatch in a window.
+# The Hosted path needs the one host-agent slot held by the live staff hive, so the schedule stands that hive down and
+# restores it around the run (Option B: stop the staff kind node + host agent 1->2 slots, reverse after; agent recipe
+# `journey-hosted-slot-window-procedure`). That is wired below as the `Stand down` / `Restore` steps, gated on the
+# Hosted path actually being requested. Restore runs with `if: always()` and is the ONE step allowed to fail the
+# workflow, so a run that leaves staff sign-in down pages the owner. The journey step itself is report-only.
+#
+# NOTE: a manual `workflow_dispatch` that cancels mid-run (not a failure) will NOT fire the Restore step — recover by
+# dispatching again with paths=hosted (Stand down is idempotent and Restore then brings staff back), or run
+# `.github/scripts/hosted-window.sh restore` on the runner. Set the repository variable STAFF_HIVE_URL to the staff
+# hive's public sign-in URL to have Restore additionally assert a 200 before it declares success.
 
 name: journey
 
@@ -21,15 +27,15 @@ on:
         description: Journey paths to run
         required: false
         default: enrolled,delegated,hosted
-  # Enable once a self-hosted hive-laptop runner exists and a manual run is green:
-  # schedule:
-  #   - cron: '0 4 * * 1'   # Mondays 04:00 UTC, weekly
+  schedule:
+    - cron: '0 4 * * 1'   # Mondays 04:00 UTC, weekly
 
 jobs:
   journey:
     runs-on: [self-hosted, hive-laptop]
     timeout-minutes: 150
     env:
+      JOURNEY_PATHS: ${{ github.event.inputs.paths || 'enrolled,delegated,hosted' }}
       NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       PRAGMATIC_JOURNEY_PASSWORD_SEED_FILE: /mnt/c/Users/visor/.pragmatic/journey/password-seed
       PRAGMATIC_JOURNEY_CAMPAIGN_CODE_FILE: /mnt/c/Users/visor/.pragmatic/journey/campaign-code
@@ -42,14 +48,20 @@ jobs:
           node-version: 22
       - name: Install
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Siblings
-        run: npm run siblings
       - name: Playwright Chromium
         run: npx playwright install --with-deps chromium
+      - name: Stand down staff hive (Hosted path only)
+        if: contains(env.JOURNEY_PATHS, 'hosted')
+        run: bash .github/scripts/hosted-window.sh stand-down
       - name: Journey (report-only)
         id: journey
         continue-on-error: true
-        run: npm run journey -- --paths "${{ github.event.inputs.paths || 'enrolled,delegated,hosted' }}"
+        run: npm run journey -- --paths "$JOURNEY_PATHS"
+      - name: Restore staff hive (Hosted path only)
+        if: always() && contains(env.JOURNEY_PATHS, 'hosted')
+        env:
+          STAFF_HIVE_URL: ${{ vars.STAFF_HIVE_URL }}
+        run: bash .github/scripts/hosted-window.sh restore
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
