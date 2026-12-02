@@ -480,7 +480,7 @@ describe('ConsoleTrust', () =>
 {
     const Fixture = (name: string): string => readFileSync(new URL('./fixtures/' + name, import.meta.url), 'utf8')
 
-    it('pins the served certificate when it chains to the CA and names the host; refuses another CA or host', async () =>
+    it('pins the served certificate when it chains to the dev CA (or a public root) and names the host; refuses an untrusted chain or host', async () =>
     {
         const server = createServer({ cert: Fixture('fixture-leaf.crt'), key: Fixture('fixture-leaf.key') }, socket => socket.end())
         await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -491,8 +491,10 @@ describe('ConsoleTrust', () =>
             const pins = await trust.Pins(['console-acme.localtest.me', 'idp-acme.localtest.me'], port, Fixture('fixture-ca.crt'))
             const der = Buffer.from(Fixture('fixture-leaf.crt').replace(/-----[A-Z ]+-----|\s/g, ''), 'base64')
             assert.deepEqual(pins, [ConsoleTrust.PinOfCertificate(der)], 'one pin: both hosts serve the same certificate')
-            await assert.rejects(trust.Pins(['console-acme.localtest.me'], port, Fixture('other-ca.crt')), /does not chain to the engine's development CA/)
-            await assert.rejects(trust.Pins(['elsewhere.localtest.me'], port, Fixture('fixture-ca.crt')), /does not chain/)
+            // A leaf trusted by neither the given dev CA nor a public root is still refused (the added public-root anchor
+            // only accepts the real, publicly trusted certificate a Hosted hive serves — proven end-to-end by the F run).
+            await assert.rejects(trust.Pins(['console-acme.localtest.me'], port, Fixture('other-ca.crt')), /chains to neither the engine's development CA nor a public root/)
+            await assert.rejects(trust.Pins(['elsewhere.localtest.me'], port, Fixture('fixture-ca.crt')), /chains to neither/)
         }
         finally
         {

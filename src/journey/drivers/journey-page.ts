@@ -330,7 +330,7 @@ export class PlaywrightJourneyPage implements IJourneyPage
 
     public RequestJson(method: string, path: string, body?: unknown): Promise<unknown>
     {
-        const headers = body === undefined ? {} : { [PlaywrightJourneyPage.ContentTypeHeader]: PlaywrightJourneyPage.JsonType }
+        const headers: Record<string, string> = body === undefined ? {} : { [PlaywrightJourneyPage.ContentTypeHeader]: PlaywrightJourneyPage.JsonType }
         return this.page.evaluate(async (input: { Method: string, Path: string, Body: unknown, Headers: Record<string, string>, Credentials: RequestCredentials }) =>
         {
             const response = await fetch(input.Path, { method: input.Method, headers: input.Headers, body: input.Body === undefined ? undefined : JSON.stringify(input.Body), credentials: input.Credentials })
