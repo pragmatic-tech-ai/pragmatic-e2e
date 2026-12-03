@@ -175,8 +175,35 @@ Restore()
     Log "restore complete and verified"
 }
 
+# Safety net for a CANCELLED run: the in-workflow Restore step runs with `if: always()`, which GitHub skips on
+# cancellation, so a cancelled Hosted run would leave the staff hive stood down. The runner's job-completed hook calls
+# this after every job (cancelled or not); it restores only when the staff hive is actually down — an exited staff node
+# or a host agent not at 1 slot — so it is a no-op after a clean run and for the non-Hosted paths that never touch staff.
+RestoreIfNeeded()
+{
+    local needsRestore=0
+    if docker ps -a --filter "name=${HostedNodePrefix}" --filter status=exited --format '{{.Names}}' | grep -q .
+    then
+        needsRestore=1
+    fi
+    local slots
+    slots=$(CurrentSlots)
+    if [ -n "$slots" ] && [ "$slots" != "1" ]
+    then
+        needsRestore=1
+    fi
+    if [ "$needsRestore" = "0" ]
+    then
+        Log "restore-if-needed: staff hive healthy (node up, 1 slot) — nothing to do"
+        return 0
+    fi
+    Log "restore-if-needed: staff hive needs restore (exited node and/or SLOTS=${slots:-?}) — restoring"
+    Restore
+}
+
 case "${1:-}" in
     stand-down) StandDown ;;
     restore) Restore ;;
-    *) echo "usage: $0 {stand-down|restore}"; exit 2 ;;
+    restore-if-needed) RestoreIfNeeded ;;
+    *) echo "usage: $0 {stand-down|restore|restore-if-needed}"; exit 2 ;;
 esac
