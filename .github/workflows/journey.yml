@@ -13,10 +13,12 @@
 # Hosted path actually being requested. Restore runs with `if: always()` and is the ONE step allowed to fail the
 # workflow, so a run that leaves staff sign-in down pages the owner. The journey step itself is report-only.
 #
-# NOTE: a manual `workflow_dispatch` that cancels mid-run (not a failure) will NOT fire the Restore step — recover by
-# dispatching again with paths=hosted (Stand down is idempotent and Restore then brings staff back), or run
-# `.github/scripts/hosted-window.sh restore` on the runner. Set the repository variable STAFF_HIVE_URL to the staff
-# hive's public sign-in URL to have Restore additionally assert a 200 before it declares success.
+# A cancelled run (not a failure) skips the `if: always()` Restore step, so the staff hive would stay stood down. The
+# runner's job-completed hook (.github/scripts/runner-job-completed-hook.sh, installed on the runner and wired via its
+# .env ACTIONS_RUNNER_HOOK_JOB_COMPLETED) covers that: it runs after EVERY job, including a cancelled one, and calls
+# `hosted-window.sh restore-if-needed`, which restores only when the staff hive is actually down (so it is a no-op after
+# a clean run and for the non-Hosted paths). Set the repository variable STAFF_HIVE_URL to the staff hive's public
+# sign-in URL to have Restore (and the backstop) additionally assert a 200 before declaring success.
 
 name: journey
 
