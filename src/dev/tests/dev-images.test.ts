@@ -4,7 +4,6 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { ReleaseApp, ReleaseApps } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { EnvironmentWorkloadFactory } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { DevPlatformImages } from '../../../repos/pragmatic-platform-admin/src/platform-images.js'
 import { DockerEnv } from '../../../repos/pragmatic-platform-admin/src/environments/seed/docker.js'
 import { RepositoryMissingError, RepositoryRoots } from '../../stack/repository-roots.js'
@@ -103,7 +102,6 @@ describe('DevImages.BakeCommands', () =>
             [ReleaseApp.HiveAgent, 'pragmatic-hive-agent:dev'],
             [ReleaseApp.TenantAdmin, 'pragmatic-tenant-admin:dev'],
             [ReleaseApp.TenantIdp, 'pragmatic-tenant-idp:dev'],
-            [ReleaseApp.UiUnpack, 'pragmatic-ui-unpack:dev'],
             [ReleaseApp.Postgres, 'pragmatic-postgres:local'],
             [ReleaseApp.HostAgent, 'pragmatic-host-agent:dev'],
         ])
@@ -122,18 +120,16 @@ describe('DevImages tags', () =>
     {
         assert.deepEqual(DevImages.DevStackApps.map(app => DevImages.TagOf(app)), [
             'pragmatic-env-server:dev',
-            'pragmatic-ui-unpack:dev',
             'pragmatic-hive-agent:dev',
             'pragmatic-tenant-admin:dev',
             'pragmatic-tenant-idp:dev',
             'pragmatic-postgres:local',
         ])
-        assert.equal(DevImages.TagOf(ReleaseApp.UiUnpack), EnvironmentWorkloadFactory.UiUnpackImage)
     })
 
     it('the live loop bakes the environment images (with the env server Postgres sidecar), the hive agent and the tenant IdP, all of them dev stack images', () =>
     {
-        assert.deepEqual(DevImages.LiveLoopApps, [ReleaseApp.EnvServer, ReleaseApp.UiUnpack, ReleaseApp.HiveAgent, ReleaseApp.TenantIdp, ReleaseApp.Postgres])
+        assert.deepEqual(DevImages.LiveLoopApps, [ReleaseApp.EnvServer, ReleaseApp.HiveAgent, ReleaseApp.TenantIdp, ReleaseApp.Postgres])
         assert.ok(DevImages.LiveLoopApps.every(app => DevImages.DevStackApps.includes(app)))
     })
 
@@ -167,7 +163,7 @@ describe('DevImages.ParseApps', () =>
         for (const name of ['pragmatic-server', 'postgres', ''])
         {
             assert.throws(() => DevImages.ParseApps([name]), (e: Error) =>
-                e instanceof DevImageUnknownError && e.message.includes(JSON.stringify(name)) && e.message.includes('pragmatic-ui-unpack') && e.message.includes('pragmatic-platform-admin'))
+                e instanceof DevImageUnknownError && e.message.includes(JSON.stringify(name)) && e.message.includes('pragmatic-hive-agent') && e.message.includes('pragmatic-platform-admin'))
         }
     })
 })
@@ -176,13 +172,13 @@ describe('DevImages.Build', () =>
 {
     it('runs both bake steps of each app in its own checkout, in order', async () =>
     {
-        await DevImagesFx.With([ReleaseApp.EnvServer, ReleaseApp.UiUnpack], async dir =>
+        await DevImagesFx.With([ReleaseApp.EnvServer, ReleaseApp.HiveAgent], async dir =>
         {
             const runner = new RecordingRunner()
-            await DevImagesFx.Builder(dir, runner).Build([ReleaseApp.EnvServer, ReleaseApp.UiUnpack])
+            await DevImagesFx.Builder(dir, runner).Build([ReleaseApp.EnvServer, ReleaseApp.HiveAgent])
             assert.deepEqual(runner.Commands, [
                 ...DevImagesFx.Expected(ReleaseApp.EnvServer, 'pragmatic-env-server:dev', join(dir, ReleaseApp.EnvServer)),
-                ...DevImagesFx.Expected(ReleaseApp.UiUnpack, 'pragmatic-ui-unpack:dev', join(dir, ReleaseApp.UiUnpack)),
+                ...DevImagesFx.Expected(ReleaseApp.HiveAgent, 'pragmatic-hive-agent:dev', join(dir, ReleaseApp.HiveAgent)),
             ])
         })
     })
@@ -218,11 +214,11 @@ describe('DevImages.Build', () =>
 
     it('stops at the first failed bake step', async () =>
     {
-        await DevImagesFx.With([ReleaseApp.EnvServer, ReleaseApp.UiUnpack], async dir =>
+        await DevImagesFx.With([ReleaseApp.EnvServer, ReleaseApp.HiveAgent], async dir =>
         {
             const runner = new RecordingRunner()
             runner.FailOn = 'components'
-            await assert.rejects(DevImagesFx.Builder(dir, runner).Build([ReleaseApp.EnvServer, ReleaseApp.UiUnpack]), /bake failed/)
+            await assert.rejects(DevImagesFx.Builder(dir, runner).Build([ReleaseApp.EnvServer, ReleaseApp.HiveAgent]), /bake failed/)
             assert.equal(runner.Commands.length, 1)
         })
     })

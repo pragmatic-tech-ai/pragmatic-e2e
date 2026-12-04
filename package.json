@@ -48,7 +48,7 @@
     "@pragmatic-tech-ai/pragmatic-realm-azure": "^0.22.3",
     "@pragmatic-tech-ai/pragmatic-realm-custom": "^0.22.3",
     "@pragmatic-tech-ai/pragmatic-realm-gcp": "^0.22.3",
-    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.22.3",
+    "@pragmatic-tech-ai/pragmatic-release-toolkit": "^0.32.0",
     "@pragmatic-tech-ai/pragmatic-tenant-plane": "^0.22.3",
     "@pragmatic-tech-ai/todl": "^0.66.5",
     "@pragmatic-tech-ai/todl-runtime": "^0.7.1",

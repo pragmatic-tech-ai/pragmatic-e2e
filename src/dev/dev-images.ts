@@ -174,19 +174,17 @@ export class DevImages
     private static readonly SkipBakeValue = '1'
     /** Dev images are baked for the dev machine's docker (amd64, as the bakes default to and as kind runs here). */
     public static readonly Platform = 'linux/amd64'
-    /** Every image the dev stack runs from a container repository, in build order: environments (the server and the UI unpack init container), the hive agent, the tenant console with its IdP and Postgres. */
+    /** Every image the dev stack runs from a container repository, in build order: environments (the server), the hive agent, the tenant console with its IdP and Postgres. */
     public static readonly DevStackApps: readonly ReleaseApp[] = [
         ReleaseApp.EnvServer,
-        ReleaseApp.UiUnpack,
         ReleaseApp.HiveAgent,
         ReleaseApp.TenantAdmin,
         ReleaseApp.TenantIdp,
         ReleaseApp.Postgres,
     ]
-    /** What the live-loop stack runs from an image: environments (server, UI unpack, and the server's own Postgres sidecar), the hive agent it installs and the tenant IdP container. */
+    /** What the live-loop stack runs from an image: environments (server and the server's own Postgres sidecar), the hive agent it installs and the tenant IdP container. */
     public static readonly LiveLoopApps: readonly ReleaseApp[] = [
         ReleaseApp.EnvServer,
-        ReleaseApp.UiUnpack,
         ReleaseApp.HiveAgent,
         ReleaseApp.TenantIdp,
         ReleaseApp.Postgres,
