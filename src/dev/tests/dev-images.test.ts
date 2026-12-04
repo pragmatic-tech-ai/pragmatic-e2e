@@ -122,7 +122,6 @@ describe('DevImages tags', () =>
     {
         assert.deepEqual(DevImages.DevStackApps.map(app => DevImages.TagOf(app)), [
             'pragmatic-env-server:dev',
-            'pragmatic-ui-unpack:dev',
             'pragmatic-hive-agent:dev',
             'pragmatic-tenant-admin:dev',
             'pragmatic-tenant-idp:dev',
@@ -133,7 +132,7 @@ describe('DevImages tags', () =>
 
     it('the live loop bakes the environment images (with the env server Postgres sidecar), the hive agent and the tenant IdP, all of them dev stack images', () =>
     {
-        assert.deepEqual(DevImages.LiveLoopApps, [ReleaseApp.EnvServer, ReleaseApp.UiUnpack, ReleaseApp.HiveAgent, ReleaseApp.TenantIdp, ReleaseApp.Postgres])
+        assert.deepEqual(DevImages.LiveLoopApps, [ReleaseApp.EnvServer, ReleaseApp.HiveAgent, ReleaseApp.TenantIdp, ReleaseApp.Postgres])
         assert.ok(DevImages.LiveLoopApps.every(app => DevImages.DevStackApps.includes(app)))
     })
 
