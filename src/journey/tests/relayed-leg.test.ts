@@ -374,9 +374,14 @@ class EnrolWorld
             // The platform's suggestion pre-fills the label box.
             p.InputValues.set(H.LabelSelector, 'journey-suggested-7x2k')
         })
-        p.OnClick.set(H.StartButton, () => this.ShowCabinet(this.WholeCommand
-            ? [RenderedRelayed.Text, Code]
-            : [H.InstallCaption, ...RenderedRelayed.Lines, H.CodeCaption, Code]))
+        p.OnClick.set(H.StartButton, () =>
+        {
+            // One element drawn as wrapped lines: its text has no space where a line breaks (Mural draws one SVG text per line).
+            p.DrawnLines.set(RenderedRelayed.Lines.join(''), RenderedRelayed.Lines)
+            this.ShowCabinet(this.WholeCommand
+                ? [RenderedRelayed.Lines.join(''), Code]
+                : [H.InstallCaption, ...RenderedRelayed.Lines, H.CodeCaption, Code])
+        })
         p.OnClick.set(H.LeaveButton, () =>
         {
             this.Left = true
@@ -450,7 +455,7 @@ describe('RelayedInstallAndEnrolLeg', () =>
         world.Evidence.Folder.Dispose()
     })
 
-    it('reads a command the page shows as one element by that element, with no caption bounds', async () =>
+    it('reads a command the page shows as one element by its drawn lines, a space at each wrap, with no caption bounds', async () =>
     {
         const world = new EnrolWorld()
         world.WholeCommand = true

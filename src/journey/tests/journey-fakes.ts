@@ -121,6 +121,7 @@ export class FakeFrame implements IJourneyFrame
 export class FakePage implements IJourneyPage
 {
     private static readonly LineSeparator = '\n'
+    private static readonly LineSpace = ' '
 
     public CurrentUrl = 'about:blank'
     public readonly Texts = new Set<string>()
@@ -135,6 +136,8 @@ export class FakePage implements IJourneyPage
     public readonly Frames = new Map<string, FakeFrame>()
     /** Each row's texts by its anchor text (a hive id, an intent's sentence). */
     public readonly Rows = new Map<string, string[]>()
+    /** An element drawn as wrapped lines (one SVG text each), by its text: the lines' texts with no break space between them. */
+    public readonly DrawnLines = new Map<string, readonly string[]>()
 
     public async Goto(url: string): Promise<void>
     {
@@ -161,6 +164,12 @@ export class FakePage implements IJourneyPage
     public async TextsMatching(pattern: RegExp): Promise<string[]>
     {
         return [...this.Texts].filter(text => pattern.test(text))
+    }
+
+    public async TextLinesMatching(pattern: RegExp): Promise<string>
+    {
+        const text = await this.TextMatching(pattern)
+        return this.DrawnLines.get(text)?.join(FakePage.LineSpace) ?? text
     }
 
     /** The row's texts (`Rows`, by its anchor); a text elsewhere on the page is not in the row. */

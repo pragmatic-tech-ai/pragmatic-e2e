@@ -173,13 +173,14 @@ export class CabinetHivesPage
     }
 
     /**
-     * The install command's text: the one element that is the whole `helm install ... tls.mode=...` command, or, when the page
+     * The install command's text: the one element that is the whole `helm install ... tls.mode=...` command (its drawn lines
+     * joined by a space where it wraps), or, when the page
      * wraps it over several elements, the page's lines between the "Install command" caption and the "Enrolment code" one.
      */
     private async CommandText(page: IJourneyPage): Promise<string>
     {
         const H = CabinetHivesPage
-        const whole = await page.TextMatching(H.WholeCommandPattern)
+        const whole = await page.TextLinesMatching(H.WholeCommandPattern)
         if (whole !== H.NoValue)
         {
             return whole.trim()

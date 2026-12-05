@@ -29,6 +29,11 @@ export interface IJourneyPage
     /** The texts of every visible element whose text matches `pattern`, top to bottom. */
     TextsMatching(pattern: RegExp): Promise<string[]>
     /**
+     * Like `TextMatching`, but an element drawn as wrapped lines (Mural draws one SVG text per line, dropping the space where a
+     * line breaks) answers its lines joined by one space: a wrapped value such as a command, whole again.
+     */
+    TextLinesMatching(pattern: RegExp): Promise<string>
+    /**
      * The text matching `pattern` in the same row as the visible `anchor` text (vertically within a row's height of it;
      * '' when none): a row's state beside its label, never the same word elsewhere on the page.
      */
@@ -114,6 +119,9 @@ export class PlaywrightJourneyPage implements IJourneyPage
     private static readonly HrefAttribute = 'href'
     private static readonly NoText = 'no visible text on the page: '
     private static readonly NoValue = ''
+    /** One drawn line of a Mural text element. */
+    private static readonly DrawnLineSelector = 'text'
+    private static readonly LineSpace = ' '
     private static readonly PostMethod = 'POST'
     private static readonly ContentTypeHeader = 'content-type'
     private static readonly JsonType = 'application/json'
@@ -166,6 +174,25 @@ export class PlaywrightJourneyPage implements IJourneyPage
             }
         }
         return PlaywrightJourneyPage.NoValue
+    }
+
+    public async TextLinesMatching(pattern: RegExp): Promise<string>
+    {
+        const P = PlaywrightJourneyPage
+        const matches = this.page.getByText(pattern)
+        const count = await matches.count()
+        for (let i = 0; i < count; i++)
+        {
+            if (await matches.nth(i).isVisible())
+            {
+                return matches.nth(i).evaluate((element, input: { Lines: string, Space: string }) =>
+                {
+                    const lines = Array.from(element.querySelectorAll(input.Lines), line => line.textContent ?? '')
+                    return lines.length > 0 ? lines.join(input.Space) : element.textContent ?? ''
+                }, { Lines: P.DrawnLineSelector, Space: P.LineSpace })
+            }
+        }
+        return P.NoValue
     }
 
     public async TextsMatching(pattern: RegExp): Promise<string[]>
