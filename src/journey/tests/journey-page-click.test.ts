@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import { after, before, describe, it } from 'node:test'
+import { chromium, type Browser, type Page } from 'playwright'
+import { PlaywrightJourneyPage } from '../drivers/journey-page.js'
+
+/**
+ * A real chromium (the journey's own): a click on text below the viewport, inside a scrolling container (as Mural's
+ * scroll viewer draws a long page), reaches its target instead of landing on nothing.
+ */
+class ClickFixture
+{
+    public static readonly Viewport = { width: 1280, height: 900 }
+    /** A tall scrolling region: the row and its button are far below the first screen. */
+    public static readonly Html = `<!doctype html><body style="margin:0">
+<div id="scroller" style="height:900px;overflow:auto">
+  <div style="height:1500px">Add a hive</div>
+  <div><span>hv-row-1</span> <button onclick="document.body.dataset.clicked = 'leave'">Leave</button></div>
+  <div style="height:600px"></div>
+</div></body>`
+
+    public static async Clicked(page: Page): Promise<string | undefined>
+    {
+        return page.evaluate(() => document.body.dataset.clicked)
+    }
+}
+
+describe('PlaywrightJourneyPage clicks', () =>
+{
+    let browser: Browser
+
+    before(async () =>
+    {
+        browser = await chromium.launch()
+    })
+
+    after(async () =>
+    {
+        await browser.close()
+    })
+
+    it('clicks text near its anchor when both are below the viewport in a scrolling container', async () =>
+    {
+        const page = await browser.newPage({ viewport: ClickFixture.Viewport })
+        await page.setContent(ClickFixture.Html)
+        await new PlaywrightJourneyPage(page).ClickTextNear('Leave', 'hv-row-1')
+        assert.equal(await ClickFixture.Clicked(page), 'leave')
+        await page.close()
+    })
+
+    it('clicks visible text below the viewport in a scrolling container', async () =>
+    {
+        const page = await browser.newPage({ viewport: ClickFixture.Viewport })
+        await page.setContent(ClickFixture.Html)
+        await new PlaywrightJourneyPage(page).ClickText('Leave')
+        assert.equal(await ClickFixture.Clicked(page), 'leave')
+        await page.close()
+    })
+})

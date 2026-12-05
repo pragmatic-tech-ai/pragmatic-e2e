@@ -1,4 +1,4 @@
-import type { Frame, Page } from 'playwright'
+import type { Frame, Locator, Page } from 'playwright'
 import type { IScreenshotPage } from '../evidence.js'
 
 /** A frame inside a page (Paddle's checkout overlay), addressed by CSS selectors. */
@@ -118,6 +118,10 @@ export class PlaywrightJourneyPage implements IJourneyPage
     private static readonly Body = 'body'
     private static readonly HrefAttribute = 'href'
     private static readonly NoText = 'no visible text on the page: '
+    /** Wheel steps toward a click target below (or above) the viewport, and the pause for the page to redraw after each. */
+    private static readonly MaxScrollAttempts = 8
+    private static readonly ScrollSettleMs = 150
+    private static readonly OutsideViewport = 'the text to click stays outside the viewport after scrolling to it: '
     private static readonly NoValue = ''
     /** One drawn line of a Mural text element. */
     private static readonly DrawnLineSelector = 'text'
@@ -241,7 +245,7 @@ export class PlaywrightJourneyPage implements IJourneyPage
         {
             if (await matches.nth(i).isVisible())
             {
-                await this.ClickAt(await matches.nth(i).boundingBox(), text)
+                await this.ClickAt(matches.nth(i), text)
                 return
             }
         }
@@ -277,7 +281,7 @@ export class PlaywrightJourneyPage implements IJourneyPage
         {
             throw new Error(PlaywrightJourneyPage.NoText + text)
         }
-        await this.ClickAt(await matches.nth(best).boundingBox(), text)
+        await this.ClickAt(matches.nth(best), text)
     }
 
     public Count(selector: string): Promise<number>
@@ -374,12 +378,36 @@ export class PlaywrightJourneyPage implements IJourneyPage
      * Clicks the middle of a box with the mouse. Mural re-renders its SVG while a native input has focus (the caret),
      * so a Playwright locator click never sees the element "stable"; Mural hit-tests the pointer position itself.
      */
-    private async ClickAt(box: { x: number, y: number, width: number, height: number } | null, text: string): Promise<void>
+    /**
+     * Clicks the middle of `target`, first scrolled into view: a mouse click outside the viewport lands on nothing (a row below
+     * the first screen of a long page). Mural scrolls its own content (no DOM scroll), so the page is wheeled toward the
+     * target, as a user would, until it is inside the viewport; a target still outside it is refused, never silently missed.
+     */
+    private async ClickAt(target: Locator, text: string): Promise<void>
     {
-        if (box === null)
+        const P = PlaywrightJourneyPage
+        const viewport = this.page.viewportSize()
+        for (let attempt = 0; ; attempt++)
         {
-            throw new Error(PlaywrightJourneyPage.NoText + text)
+            const box = await target.boundingBox()
+            if (box === null)
+            {
+                throw new Error(P.NoText + text)
+            }
+            const x = box.x + box.width / 2
+            const y = box.y + box.height / 2
+            if (viewport === null || (y >= 0 && y <= viewport.height && x >= 0 && x <= viewport.width))
+            {
+                await this.page.mouse.click(x, y)
+                return
+            }
+            if (attempt === P.MaxScrollAttempts)
+            {
+                throw new Error(P.OutsideViewport + text)
+            }
+            await this.page.mouse.move(viewport.width / 2, viewport.height / 2)
+            await this.page.mouse.wheel(0, y - viewport.height / 2)
+            await this.page.waitForTimeout(P.ScrollSettleMs)
         }
-        await this.page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     }
 }

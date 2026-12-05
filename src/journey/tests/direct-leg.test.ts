@@ -319,7 +319,7 @@ describe('DirectProofLeg', () =>
     {
         const world = new ProofWorld()
         await world.Leg().Clean(world.Context)
-        assert.deepEqual(world.Kubectl.Calls, [])
+        assert.equal(world.Kubectl.Calls.length, 0, 'nothing was changed: nothing is restored')
         world.Kubectl.RefuseStatusUnlessLoadBalancer = true
         const leg = world.Leg()
         await leg.Run(world.Context)
