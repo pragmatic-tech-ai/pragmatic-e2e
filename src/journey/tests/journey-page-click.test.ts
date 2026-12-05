@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
 import { after, before, describe, it } from 'node:test'
 import { chromium, type Browser, type Page } from 'playwright'
 import { PlaywrightJourneyPage } from '../drivers/journey-page.js'
@@ -40,7 +41,18 @@ class ClickFixture
     }
 }
 
-describe('PlaywrightJourneyPage clicks', () =>
+/** Runs where the journey's chromium is installed (the run host); a CI runner without it skips, naming why. */
+class ClickGate
+{
+    public static readonly NoChromium = 'no Playwright chromium on this host (npx playwright install chromium)'
+
+    public static Skip(): string | false
+    {
+        return existsSync(chromium.executablePath()) ? false : ClickGate.NoChromium
+    }
+}
+
+describe('PlaywrightJourneyPage clicks', { skip: ClickGate.Skip() }, () =>
 {
     let browser: Browser
 
