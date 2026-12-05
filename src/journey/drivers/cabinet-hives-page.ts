@@ -9,7 +9,8 @@ export class EnrolmentStarted
 {
     private static readonly Redacted = '[enrolment started]'
 
-    public constructor(public readonly Code: string, public readonly CommandFirstLine: string, public readonly CommandTenantLine: string)
+    /** `Command`: the whole command as the page shows it (read only for the relayed pick, whose command the leg installs as rendered). */
+    public constructor(public readonly Code: string, public readonly CommandFirstLine: string, public readonly CommandTenantLine: string, public readonly Command: string = '')
     {
     }
 
@@ -37,6 +38,12 @@ export class CabinetHivesPage
     public static readonly StartButton = 'Start'
     public static readonly EnrolledLevel = 'Enrolled'
     public static readonly DelegatedLevel = 'Delegated'
+    /** The console address pick (C5.2 follow-up B): own domain by default, or the relayed Pragmatic subdomain with an editable label. */
+    public static readonly OwnDomainOption = 'My own domain'
+    public static readonly RelayedOption = 'Relayed Pragmatic subdomain'
+    public static readonly LabelSelector = 'input[placeholder="e.g. acme-prod"]'
+    public static readonly InstallCaption = 'Install command'
+    public static readonly CodeCaption = 'Enrolment code'
     public static readonly CodePattern = /pe1-[A-Z2-7]{26}/
     public static readonly CommandPattern = /helm install/
     public static readonly TenantPattern = /tenant\.id=/
@@ -53,6 +60,7 @@ export class CabinetHivesPage
     public static readonly OpenBudgetMs = 60_000
     public static readonly StartBudgetMs = 60_000
     public static readonly RequestBudgetMs = 60_000
+    public static readonly SuggestBudgetMs = 60_000
     public static readonly Refusals: readonly string[] = [
         'Pragmatic cannot send requests to this hive: only an Enrolled or Delegated hive that is connected takes them.',
         'An environment name is 1 to 32 lowercase letters, digits and inner dashes, starting with a letter.',
@@ -73,6 +81,12 @@ export class CabinetHivesPage
     private static readonly ListStart = '(^|, )'
     private static readonly ListEnd = '( \\(|,|$)'
     private static readonly NoValue = ''
+    private static readonly Suggested = 'the cabinet to pre-fill a suggested hive address'
+    private static readonly NoSuggestion = 'no suggested address yet'
+    private static readonly LabelKept = 'the hive address box to keep the run\'s label'
+    private static readonly LabelBlanked = 'the hive address box did not keep the label'
+    private static readonly LineBreak = /\r?\n/
+    private static readonly Space = ' '
 
     public constructor(private readonly session: CustomerSession, private readonly cabinet: CabinetPage, private readonly browser: IJourneyBrowser, private readonly waiter: Waiter)
     {
@@ -103,13 +117,17 @@ export class CabinetHivesPage
      * the code and command. From the press until the page has moved away from them no failure screenshot is taken (a
      * failure meanwhile leaves them hidden); once read, the browser goes back to the account page.
      */
-    public async StartEnrolment(page: IJourneyPage, delegated: boolean): Promise<EnrolmentStarted>
+    public async StartEnrolment(page: IJourneyPage, delegated: boolean, relayedLabel?: string): Promise<EnrolmentStarted>
     {
         const H = CabinetHivesPage
         if (delegated)
         {
             await page.ClickText(H.EnrolledLevel)
             await page.ClickText(H.DelegatedLevel)
+        }
+        if (relayedLabel !== undefined)
+        {
+            await this.PickRelayed(page, relayedLabel)
         }
         this.browser.HideScreenshots(true)
         await page.ClickText(H.StartButton)
@@ -120,7 +138,8 @@ export class CabinetHivesPage
             const tenant = await page.TextMatching(H.TenantPattern)
             if (code !== undefined && first !== H.NoValue && tenant !== H.NoValue)
             {
-                return WaitObservation.Met(new EnrolmentStarted(code, first, tenant), H.CommandPattern.source)
+                const command = relayedLabel === undefined ? H.NoValue : await this.CommandText(page)
+                return WaitObservation.Met(new EnrolmentStarted(code, first, tenant, command), H.CommandPattern.source)
             }
             await this.cabinet.ThrowRefusal(page)
             return WaitObservation.NotYet<EnrolmentStarted>(H.NoCode)
@@ -128,6 +147,43 @@ export class CabinetHivesPage
         await this.cabinet.OpenAccount(page)
         this.browser.HideScreenshots(false)
         return started
+    }
+
+    /**
+     * Picks the relayed Pragmatic subdomain as the console address, waits for the platform's suggested label to fill the
+     * label box (the suggest route answered), then replaces it with the run's own label (the hive's public names must be
+     * known to the proof) and checks the box kept it.
+     */
+    private async PickRelayed(page: IJourneyPage, label: string): Promise<void>
+    {
+        const H = CabinetHivesPage
+        await page.ClickText(H.OwnDomainOption)
+        await page.ClickText(H.RelayedOption)
+        await this.waiter.Until(H.Suggested, async () =>
+        {
+            return await page.Count(H.LabelSelector) > 0 && await page.InputValue(H.LabelSelector) !== H.NoValue
+                ? WaitObservation.Met(true, H.LabelSelector) : WaitObservation.NotYet<boolean>(H.NoSuggestion)
+        }, H.SuggestBudgetMs, H.PressIntervalMs)
+        await this.waiter.Until(H.LabelKept, async () =>
+        {
+            await page.Fill(H.LabelSelector, label)
+            return await page.InputValue(H.LabelSelector) === label ? WaitObservation.Met(true, label) : WaitObservation.NotYet<boolean>(H.LabelBlanked)
+        }, H.SuggestBudgetMs, H.PressIntervalMs)
+    }
+
+    /** The install command's text: the page's lines between the "Install command" caption and the "Enrolment code" one, joined. */
+    private async CommandText(page: IJourneyPage): Promise<string>
+    {
+        const H = CabinetHivesPage
+        const lines = (await page.BodyText()).split(H.LineBreak).map(line => line.trim()).filter(line => line.length > 0)
+        const from = lines.indexOf(H.InstallCaption)
+        if (from < 0)
+        {
+            return H.NoValue
+        }
+        const rest = lines.slice(from + 1)
+        const to = rest.indexOf(H.CodeCaption)
+        return (to < 0 ? rest : rest.slice(0, to)).join(H.Space)
     }
 
     /** Asks for `environment` (purpose development) on `hiveId`; waits for the cabinet's "Requested environment" answer. */

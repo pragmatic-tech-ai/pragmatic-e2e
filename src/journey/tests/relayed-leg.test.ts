@@ -16,6 +16,7 @@ import { RelayedProofLeg } from '../legs/relayed-proof-leg.js'
 import { ConsoleTrust, type IConsoleTrust } from '../live/console-trust.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { EngineInstallCommand } from '../live/engine-install-command.js'
+import { RenderedEngineInstall } from '../live/rendered-engine-install.js'
 import { JourneyIdentity } from '../live/journey-identity.js'
 import { ProcessResult, type IProcessRunner } from '../live/process-runner.js'
 import { RelayedConsoleTrust } from '../live/relayed-console-trust.js'
@@ -67,14 +68,25 @@ describe('JourneyPaths (relayed)', () =>
     })
 })
 
-describe('EngineInstallCommand.RelayedArgv', () =>
+/** The command the platform renders for the relayed-subdomain pick, as the cabinet shows it (one text per wrapped line). */
+class RenderedRelayed
 {
-    it('installs the cabinet chart version with the relayed-hive-subdomain values: no port, no TLS Secret, no localtest.me', () =>
+    public static readonly Lines: readonly string[] = [
+        'helm install pragmatic-engine oci://ghcr.io/pragmatic-tech-ai/charts/pragmatic-engine --version ' + Version,
+        '--namespace pragmatic-system --create-namespace --set level=connected --set hosted=false --set tenant.id=' + Tenant,
+        '--set console.host=' + Host + ' --set console.address=relayed-hive-subdomain --set tls.mode=self-signed',
+    ]
+    public static readonly Text = RenderedRelayed.Lines.join(' ')
+}
+
+describe('RenderedEngineInstall', () =>
+{
+    it('installs the platform-rendered relayed command as rendered, adding only the test-only staging ACME overlay', () =>
     {
-        const command = EngineInstallCommand.Parse(
-            'helm install pragmatic-engine oci://ghcr.io/pragmatic-tech-ai/charts/pragmatic-engine --version ' + Version,
-            '--namespace pragmatic-system --create-namespace --set tenant.id=' + Tenant, Tenant)
-        assert.deepEqual(command.RelayedArgv('kind-pragmatic-customer', Host, RelayedHive.StagingAcmeDirectory), [
+        const install = RenderedEngineInstall.Parse(RenderedRelayed.Text, Tenant)
+        assert.equal(install.Version, Version)
+        assert.equal(install.Setting('console.host'), Host)
+        assert.deepEqual(install.Argv('kind-pragmatic-customer', RelayedHive.StagingAcmeDirectory), [
             '--kube-context', 'kind-pragmatic-customer', 'install', 'pragmatic-engine', 'oci://ghcr.io/pragmatic-tech-ai/charts/pragmatic-engine', '--version', Version,
             '--namespace', 'pragmatic-system', '--create-namespace',
             '--set', 'level=connected',
@@ -82,10 +94,19 @@ describe('EngineInstallCommand.RelayedArgv', () =>
             '--set', 'tenant.id=' + Tenant,
             '--set', 'console.host=' + Host,
             '--set', 'console.address=relayed-hive-subdomain',
-            '--set', 'agent.acmeDirectory=https://acme-staging-v02.api.letsencrypt.org/directory',
             '--set', 'tls.mode=self-signed',
+            '--set', 'agent.acmeDirectory=https://acme-staging-v02.api.letsencrypt.org/directory',
             '--wait', '--timeout', '7m',
         ])
+    })
+
+    it('refuses a command that is not the engine chart, names another tenant, carries an unsafe token or an unknown flag', () =>
+    {
+        assert.throws(() => RenderedEngineInstall.Parse('helm install other oci://example/chart --version ' + Version, Tenant), /does not name the engine chart/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text, 'another-tenant'), /another tenant/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' ; rm -rf /', Tenant), /unsafe/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --post-renderer evil', Tenant), /unknown/)
+        assert.throws(() => RenderedEngineInstall.Parse('', Tenant), /does not name the engine chart/)
     })
 })
 
@@ -293,6 +314,7 @@ class EnrolWorld
     public SignedIn = false
     public Left = false
     public ConnectedLevel = ''
+    public PickedRelayed = false
 
     public constructor()
     {
@@ -314,7 +336,7 @@ class EnrolWorld
     {
         const H = CabinetHivesPage
         const p = this.Browser.Current
-        const texts = [CabinetPage.AccountTitle, this.ClientName, H.NavLabel, H.AddTitle, H.EnrolledLevel, H.StartButton, ...extra]
+        const texts = [CabinetPage.AccountTitle, this.ClientName, H.NavLabel, H.AddTitle, H.EnrolledLevel, H.OwnDomainOption, H.StartButton, ...extra]
         p.Rows.clear()
         if (this.Enrolled)
         {
@@ -330,11 +352,17 @@ class EnrolWorld
         const H = CabinetHivesPage
         const p = this.Browser.Current
         p.OnGoto.set(Cabinet + CabinetPage.RootPath, () => this.ShowCabinet())
+        p.OnClick.set(H.OwnDomainOption, () => this.ShowCabinet([H.RelayedOption]))
+        p.OnClick.set(H.RelayedOption, () =>
+        {
+            this.PickedRelayed = true
+            this.ShowCabinet()
+            p.Selectors.set(H.LabelSelector, 1)
+            // The platform's suggestion pre-fills the label box.
+            p.InputValues.set(H.LabelSelector, 'journey-suggested-7x2k')
+        })
         p.OnClick.set(H.StartButton, () => this.ShowCabinet([
-            Code,
-            'helm install pragmatic-engine oci://ghcr.io/pragmatic-tech-ai/charts/pragmatic-engine --version ' + Version,
-            '--namespace pragmatic-system --create-namespace --set tenant.id=' + Tenant,
-            '--set console.host=YOUR-CONSOLE-HOST --set tls.secretName=YOUR-TLS-SECRET',
+            H.InstallCaption, ...RenderedRelayed.Lines, H.CodeCaption, Code,
         ]))
         p.OnClick.set(H.LeaveButton, () =>
         {
@@ -383,11 +411,17 @@ describe('RelayedInstallAndEnrolLeg', () =>
         const install = world.Runner.Calls.filter(call => call[0] === 'helm' && call.includes('install'))
         assert.equal(install.length, 1)
         const sets = install[0].flatMap((arg, i) => (arg === '--set' ? [install[0][i + 1]] : []))
+        // Exactly what the cabinet rendered, then the one test-injected flag: the staging ACME directory.
         assert.deepEqual(sets, [
             'level=connected', 'hosted=false', 'tenant.id=' + Tenant, 'console.host=' + Host,
-            'console.address=relayed-hive-subdomain', 'agent.acmeDirectory=https://acme-staging-v02.api.letsencrypt.org/directory',
-            'tls.mode=self-signed',
+            'console.address=relayed-hive-subdomain', 'tls.mode=self-signed',
+            'agent.acmeDirectory=https://acme-staging-v02.api.letsencrypt.org/directory',
         ])
+        assert.equal(world.PickedRelayed, true, 'the relayed option is selected in the cabinet')
+        const cabinetCalls = world.Browser.Current.Calls
+        assert.ok(cabinetCalls.indexOf('click ' + CabinetHivesPage.OwnDomainOption) < cabinetCalls.indexOf('click ' + CabinetHivesPage.RelayedOption), 'the console address pick is opened, then relayed chosen')
+        assert.ok(cabinetCalls.includes('fill ' + CabinetHivesPage.LabelSelector + '#0 ' + Label), 'the run label replaces the suggestion')
+        assert.ok(cabinetCalls.indexOf('fill ' + CabinetHivesPage.LabelSelector + '#0 ' + Label) < cabinetCalls.indexOf('click ' + CabinetHivesPage.StartButton), 'the label is entered before Start')
         assert.ok(!install[0].some(arg => arg.includes('tls.secretName') || arg.includes('localtest.me') || arg.includes('console.port')), 'no TLS Secret, no localtest.me, no console port')
         assert.deepEqual(world.Trust.Asked, [{ Hosts: [Host, IdpHost], Port: 28443 }])
         assert.deepEqual(world.Browser.ConsolePins, [['pin-ingress']])

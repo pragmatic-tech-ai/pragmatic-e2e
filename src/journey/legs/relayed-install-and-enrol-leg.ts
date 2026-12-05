@@ -10,15 +10,18 @@ import type { IConsoleTrust } from '../live/console-trust.js'
 import { CustomerCluster } from '../live/customer-cluster.js'
 import { EngineInstallCommand } from '../live/engine-install-command.js'
 import { RelayedHive } from '../live/relayed-hive.js'
+import { RenderedEngineInstall } from '../live/rendered-engine-install.js'
 import { WaitObservation, type Waiter } from '../waiter.js'
 import { JourneyKeys, JourneyLegName, JourneyState } from './journey-keys.js'
 
 /**
- * Leg 5c: a customer relayed-hive-subdomain hive (C5.2 Task 7 Step 3). In the cabinet the customer admin starts an
- * Enrolled enrolment and gets the one-time code and the install command; the cabinet's command only offers own-domain
- * placeholders, so the journey installs that chart version for that tenant with the relayed values instead
- * (`level=connected`, `console.host=<label>.hives.pragmatic-tech.ai`, `console.address=relayed-hive-subdomain`, the ACME
- * directory): no TLS Secret, no console port, the cluster's ingress is not published to the internet. Until the hive is
+ * Leg 5c: a customer relayed-hive-subdomain hive (C5.2 Task 7 Step 3; C5.2 follow-up B). In the cabinet the customer admin
+ * starts an Enrolled enrolment, picking the relayed Pragmatic subdomain (the platform's suggested label is replaced by the
+ * run's own so its public names are known) and gets the one-time code and the install command as the platform renders it
+ * (`level=connected`, `console.host=<label>.hives.pragmatic-tech.ai`, `console.address=relayed-hive-subdomain`,
+ * `tls.mode=self-signed`, no TLS Secret). The journey installs that command as rendered; the only flag it adds is the
+ * test-only staging ACME directory (a production-ACME certificate would spend the rate limit): the cluster's ingress is
+ * not published to the internet. Until the hive is
  * enrolled the platform has not admitted its tunnel, so the console is reached on loopback (the browser maps the console
  * and sign-in hosts to the proof cluster's ingress port, trusting exactly the certificate keys served there); the Owner
  * signs in with the initial sign-in read from the cluster and connects the hive with the code. The cabinet then lists
@@ -53,14 +56,19 @@ export class RelayedInstallAndEnrolLeg implements IJourneyLeg
     private static readonly ResetDone = 'reset the proof cluster (removed: '
     private static readonly ResetAfter = 'reset the proof cluster after the run (removed: '
     private static readonly Close = ')'
-    private static readonly StartedEnrolment = 'started an enrolment in the cabinet at level enrolled for the relayed hive '
+    private static readonly StartedEnrolment = 'started an enrolment in the cabinet at level enrolled, picking the relayed Pragmatic subdomain, for the relayed hive '
     private static readonly InstalledPrefix = 'installed the cabinet chart '
     private static readonly InstalledVersion = ' --version '
-    private static readonly InstalledSuffix = ' with the relayed-hive-subdomain values, console host '
+    private static readonly InstalledSuffix = ' as the cabinet rendered it (relayed-hive-subdomain), console host '
     private static readonly ConnectedPrefix = 'connected the hive in the engine console (relayed subdomain, reached on loopback until enrolled): '
     private static readonly HealthyShown = 'the cabinet lists the hive Healthy: '
     private static readonly LeftShown = 'left the hive in the cabinet: '
     private static readonly NoHive = 'no hive of the run is left to leave'
+    private static readonly ConsoleHostSetting = 'console.host'
+    private static readonly ConsoleAddressSetting = 'console.address'
+    private static readonly RelayedAddress = 'relayed-hive-subdomain'
+    private static readonly TlsModeSetting = 'tls.mode'
+    private static readonly SelfSigned = 'self-signed'
     private static readonly CleanFailed = 'leaving the hive and resetting the cluster both failed: '
     private static readonly FailureSeparator = '; '
 
@@ -88,14 +96,18 @@ export class RelayedInstallAndEnrolLeg implements IJourneyLeg
             // A run that stopped before the connect starts over: the code it had is used or expired.
             this.evidence.Step(this.Name, L.ResetDone + L.Names(await this.cluster.Reset()) + L.Close)
             const page = await this.hives.Open(clientName)
-            const started = await this.hives.StartEnrolment(page, false)
+            const started = await this.hives.StartEnrolment(page, false, label)
             this.evidence.Step(this.Name, L.StartedEnrolment + host)
-            const command = EngineInstallCommand.Parse(started.CommandFirstLine, started.CommandTenantLine, tenant)
+            // The cabinet's own rendering is installed as it is: the console host, the address option and the TLS mode must be the ones the proof relies on.
+            const command = RenderedEngineInstall.Parse(started.Command, tenant)
+            command.Require(L.ConsoleHostSetting, host)
+            command.Require(L.ConsoleAddressSetting, L.RelayedAddress)
+            command.Require(L.TlsModeSetting, L.SelfSigned)
             context.Set(JourneyKeys.ConsoleUrl, RelayedHive.UrlFor(label))
             context.Set(JourneyKeys.ConsoleHost, host)
             context.Set(JourneyKeys.IdpHost, RelayedHive.IdpHostFor(label))
             context.Set(JourneyKeys.HiveState, JourneyState.EngineInstalling)
-            await this.cluster.Install(command.RelayedArgv(this.cluster.Context, host, this.acmeDirectory))
+            await this.cluster.Install(command.Argv(this.cluster.Context, this.acmeDirectory))
             context.Set(JourneyKeys.HiveState, JourneyState.EngineInstalled)
             this.evidence.Step(this.Name, L.InstalledPrefix + EngineInstallCommand.Chart + L.InstalledVersion + command.Version + L.InstalledSuffix + host)
             const consolePage = await this.ConsolePage(context)
