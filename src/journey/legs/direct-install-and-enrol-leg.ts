@@ -35,7 +35,12 @@ export class DirectInstallAndEnrolLeg implements IJourneyLeg
 {
     public readonly Name = JourneyLegName.DirectInstallAndEnrol
     public readonly Dependencies = [JourneyDependency.Cabinet, JourneyDependency.CentralLogin, JourneyDependency.EntitlementDelivery, JourneyDependency.CustomerCluster]
-    public static readonly HealthyBudgetMs = 3 * 60_000
+    /**
+     * Healthy needs the hive's two public certificates (Let's Encrypt DNS-01 through the platform): a first order that fails
+     * is retried by the agent's certificate keeper after 60 s, then 120 s, so one or two failed orders take 4-5 minutes
+     * (run 20261205t0700-ef34 missed a 3-minute budget by one retry).
+     */
+    public static readonly HealthyBudgetMs = 6 * 60_000
     public static readonly LeftBudgetMs = 2 * 60_000
     public static readonly PinsBudgetMs = 60_000
     /** The platform deletes the record of a hive that has left: a few minutes at most, and only evidence when slow. */
