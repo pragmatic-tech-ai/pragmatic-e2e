@@ -5,13 +5,14 @@ export enum JourneyPath
     Delegated = 'delegated',
     Hosted = 'hosted',
     Relayed = 'relayed',
+    Direct = 'direct',
 }
 
 /** Parses the `--paths` list; refuses an unknown or repeated path by name. */
 export class JourneyPaths
 {
-    public static readonly All: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted, JourneyPath.Relayed]
-    /** What a bare `journey` runs: the relayed path is named with `--paths relayed` (it needs the live frontdoor). */
+    public static readonly All: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted, JourneyPath.Relayed, JourneyPath.Direct]
+    /** What a bare `journey` runs: the relayed and direct paths are named with `--paths relayed` / `--paths direct` (they need the live frontdoor / platform DNS). */
     public static readonly Default: readonly JourneyPath[] = [JourneyPath.Enrolled, JourneyPath.Delegated, JourneyPath.Hosted]
     private static readonly Separator = ','
     private static readonly UnknownPath = 'unknown journey path: '

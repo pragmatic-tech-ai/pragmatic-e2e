@@ -23,6 +23,11 @@ import { LegAbort, type Waiter } from '../waiter.js'
 import { LazyJourneyDns } from '../live/journey-dns.js'
 import { RelayedConsoleTrust } from '../live/relayed-console-trust.js'
 import { NodeRelayedNetwork, type IRelayedNetwork } from '../live/relayed-network.js'
+import { AuthoritativeDnsPoller, NodeAuthoritativeDns, type IAuthoritativeDns } from '../live/authoritative-dns.js'
+import { DirectHive } from '../live/direct-hive.js'
+import { IngressServiceSimulator } from '../live/ingress-service-simulator.js'
+import { DirectInstallAndEnrolLeg } from './direct-install-and-enrol-leg.js'
+import { DirectProofLeg } from './direct-proof-leg.js'
 import { RelayedInstallAndEnrolLeg } from './relayed-install-and-enrol-leg.js'
 import { RelayedProofLeg } from './relayed-proof-leg.js'
 import { DomainLeg } from './domain-leg.js'
@@ -53,7 +58,8 @@ export class JourneyLegInputs
         public readonly Starter: IProcessStarter = new NodeProcessRunner(),
         public readonly Executor: IProcessExecutor = new NodeProcessRunner(),
         public readonly PlexusRepo: string | undefined = process.env.PRAGMATIC_PLEXUS_REPO,
-        public readonly Network: IRelayedNetwork = new NodeRelayedNetwork())
+        public readonly Network: IRelayedNetwork = new NodeRelayedNetwork(),
+        public readonly Dns: IAuthoritativeDns = new NodeAuthoritativeDns(DirectHive.Zone))
     {
     }
 }
@@ -86,6 +92,20 @@ export class JourneyLegs
                 new TenantLeg(new CabinetTenantsPage(session, cabinet, inputs.Waiter), inputs.Evidence),
                 new RelayedInstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), customerCluster, new RelayedConsoleTrust(), inputs.Waiter, inputs.Evidence),
                 new RelayedProofLeg(customerCluster, inputs.Network, new URL(config.EdgeUrl).hostname, inputs.Waiter, inputs.Evidence),
+            ]
+        }
+        if (path === JourneyPath.Direct)
+        {
+            // A customer direct hive-subdomain hive: enrol, then prove the platform re-points its public record when the ingress
+            // address the agent reports changes. The record is read at the zone's authoritative servers, never a caching resolver.
+            const dns = new AuthoritativeDnsPoller(inputs.Dns, inputs.Waiter)
+            return [
+                new VisitLeg(inputs.Browser, new WebsitePage(config.WebsiteUrl, config.CabinetUrl), inputs.Evidence),
+                new RegisterLeg(session, cabinet, login, new CentralAccount(config.CentralIssuer), inputs.Identity, inputs.CampaignCode, inputs.Uncleaned, inputs.Waiter, inputs.Evidence),
+                new PayLeg(session, cabinet, new PaddleCheckout(inputs.Waiter), inputs.Identity, config.PlanName, inputs.Waiter, inputs.Evidence),
+                new TenantLeg(new CabinetTenantsPage(session, cabinet, inputs.Waiter), inputs.Evidence),
+                new DirectInstallAndEnrolLeg(inputs.Browser, new CabinetHivesPage(session, cabinet, inputs.Browser, inputs.Waiter), customerCluster, new RelayedConsoleTrust(), inputs.Waiter, inputs.Evidence, dns),
+                new DirectProofLeg(new IngressServiceSimulator(inputs.Runner, customerCluster.Context), dns, inputs.Evidence),
             ]
         }
         const hive = path === JourneyPath.Hosted

@@ -22,6 +22,9 @@ export class EngineConsolePage
     public static readonly EnrolledLevel = 'Enrolled'
     public static readonly DelegatedLevel = 'Delegated'
     public static readonly AddressSuffix = ' (your own domain)'
+    public static readonly DirectAddressSuffix = ' (a Pragmatic hive subdomain)'
+    /** The direct hive subdomain option asks for the ingress address the platform publishes a record to. */
+    public static readonly IngressAddressSelector = 'input[placeholder="203.0.113.7"]'
     public static readonly RelayedAddressSuffix = ' (a Pragmatic hive subdomain, relayed (private cluster))'
     public static readonly ChangesButton = 'Changes from Pragmatic'
     public static readonly ApprovalsTitle = 'Approvals'
@@ -101,7 +104,7 @@ export class EngineConsolePage
     }
 
     /** "Connection status" → code, level, Connect; answers the hive id the console shows connected. */
-    public async Connect(page: IJourneyPage, code: string, delegated: boolean, addressSuffix: string = EngineConsolePage.AddressSuffix): Promise<string>
+    public async Connect(page: IJourneyPage, code: string, delegated: boolean, addressSuffix: string = EngineConsolePage.AddressSuffix, ingressAddress?: string): Promise<string>
     {
         const E = EngineConsolePage
         let filled = false
@@ -116,6 +119,10 @@ export class EngineConsolePage
             if (!filled && await page.Count(E.CodeSelector) > 0)
             {
                 await page.Fill(E.CodeSelector, code)
+                if (ingressAddress !== undefined)
+                {
+                    await page.Fill(E.IngressAddressSelector, ingressAddress)
+                }
                 if (delegated)
                 {
                     await page.ClickText(E.EnrolledLevel)

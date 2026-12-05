@@ -778,6 +778,18 @@ describe('JourneyLegs', () =>
         s.Evidence.Folder.Dispose()
     })
 
+    it('builds the direct path: the cabinet legs, the direct install and enrolment, then its proof', () =>
+    {
+        const s = new Scenario()
+        const config = JourneyConfig.FromDocument(document, {}, '/repo')
+        const inputs = new JourneyLegInputs(config, s.Browser, s.Identity, undefined, s.Uncleaned, s.Waiter, s.Evidence.Evidence)
+        const N = JourneyLegName
+        const legs = JourneyLegs.For(JourneyPath.Direct, inputs)
+        assert.deepEqual(legs.map(l => l.Name), [N.Visit, N.Register, N.Pay, N.Tenant, N.DirectInstallAndEnrol, N.DirectProof])
+        assert.ok(legs[5].Dependencies.includes(JourneyDependency.CustomerCluster))
+        s.Evidence.Folder.Dispose()
+    })
+
     it('orders the legs per path: the customer-cluster paths enrol, the Hosted path places', () =>
     {
         const s = new Scenario()

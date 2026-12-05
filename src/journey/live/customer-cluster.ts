@@ -26,6 +26,9 @@ export class CustomerCluster implements IEngineCluster
     private static readonly Release = 'pragmatic-engine'
     private static readonly EngineNamespaces = /^(pragmatic-system|pragmatic-idp-[a-z0-9-]+|pragmatic-env-[a-z0-9-]+)$/
     private static readonly NotFound = /not found/i
+    private static readonly GetVerb = 'get'
+    private static readonly ValuesKind = 'values'
+    private static readonly ValuesFailed = 'reading the engine release values failed with code '
     /** Each Reset program's own deadline: helm's and kubectl's 60 s wait plus 10 s to start and answer. */
     public static readonly StepTimeoutMs = 70_000
     public static readonly ReadTimeoutMs = EngineSecrets.ReadTimeoutMs
@@ -110,6 +113,24 @@ export class CustomerCluster implements IEngineCluster
     public DevCa(): Promise<string>
     {
         return this.secrets.DevCa()
+    }
+
+    /** The tenant id of the engine release installed on the cluster (from its helm values); undefined when none is installed. */
+    public async EngineTenant(): Promise<string | undefined>
+    {
+        const C = CustomerCluster
+        const A = ClusterArgs
+        const read = await this.Run(C.Helm, [A.KubeContext, this.Context, C.GetVerb, C.ValuesKind, C.Release, A.NamespaceFlag, C.SystemNamespace, A.Output, A.Json], C.ReadTimeoutMs)
+        if (!read.Ok)
+        {
+            if (C.NotFound.test(read.Stderr))
+            {
+                return undefined
+            }
+            throw new Error(C.ValuesFailed + read.Code)
+        }
+        const values = JSON.parse(read.Stdout) as { tenant?: { id?: string } } | null
+        return values?.tenant?.id
     }
 
     /** The engine's namespaces present now. */

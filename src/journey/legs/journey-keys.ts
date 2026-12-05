@@ -25,6 +25,10 @@ export class JourneyKeys
     public static readonly EnvironmentState = 'environmentState'
     public static readonly PlexusState = 'plexusState'
     public static readonly GraphsState = 'graphsState'
+    /** Whether the direct proof changed the ingress Service (and restored it). */
+    public static readonly IngressSimulation = 'ingressSimulation'
+    /** The ingress Service's type before the direct proof switched it to LoadBalancer (absent: not switched). */
+    public static readonly IngressServiceType = 'ingressServiceType'
 }
 
 /** The values the state keys take. */
@@ -49,6 +53,8 @@ export enum JourneyState
     DomainVerified = 'domain-verified',
     PlexusSignedIn = 'plexus-signed-in',
     GraphsListed = 'graphs-listed',
+    IngressSimulated = 'ingress-simulated',
+    IngressRestored = 'ingress-restored',
 }
 
 /** The leg names, in run order (the report's rows and the context's started/completed lists). */
@@ -62,6 +68,8 @@ export enum JourneyLegName
     PlaceHosted = 'place-hosted',
     RelayedInstallAndEnrol = 'relayed-install-and-enrol',
     RelayedProof = 'relayed-proof',
+    DirectInstallAndEnrol = 'direct-install-and-enrol',
+    DirectProof = 'direct-proof',
     Domain = 'domain',
     EnvironmentSetup = 'environment-setup',
     Plexus = 'plexus',
