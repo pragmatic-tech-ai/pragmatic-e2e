@@ -121,6 +121,8 @@ export class PlaywrightJourneyPage implements IJourneyPage
     /** Wheel steps toward a click target below (or above) the viewport, and the pause for the page to redraw after each. */
     private static readonly MaxScrollAttempts = 8
     private static readonly ScrollSettleMs = 150
+    /** The share of the viewport's height, at its top and its bottom, a click target is first wheeled out of. */
+    private static readonly EdgeBand = 0.1
     private static readonly OutsideViewport = 'the text to click stays outside the viewport after scrolling to it: '
     private static readonly NoValue = ''
     /** One drawn line of a Mural text element. */
@@ -396,7 +398,9 @@ export class PlaywrightJourneyPage implements IJourneyPage
             }
             const x = box.x + box.width / 2
             const y = box.y + box.height / 2
-            if (viewport === null || (y >= 0 && y <= viewport.height && x >= 0 && x <= viewport.width))
+            // Inside a band clear of the viewport's edges: a fixed header or footer over the scrolling region takes no click.
+            const margin = viewport === null ? 0 : viewport.height * P.EdgeBand
+            if (viewport === null || (y >= margin && y < viewport.height - margin && x >= 0 && x < viewport.width))
             {
                 await this.page.mouse.click(x, y)
                 return
@@ -405,7 +409,8 @@ export class PlaywrightJourneyPage implements IJourneyPage
             {
                 throw new Error(P.OutsideViewport + text)
             }
-            await this.page.mouse.move(viewport.width / 2, viewport.height / 2)
+            // Wheeled over the target's column: Mural routes a wheel to the scroll viewer under the pointer.
+            await this.page.mouse.move(Math.min(Math.max(x, 0), viewport.width - 1), viewport.height / 2)
             await this.page.mouse.wheel(0, y - viewport.height / 2)
             await this.page.waitForTimeout(P.ScrollSettleMs)
         }

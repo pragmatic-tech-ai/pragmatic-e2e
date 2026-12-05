@@ -18,6 +18,15 @@ class ClickFixture
   <div style="height:600px"></div>
 </div></body>`
 
+    /** The row's button under a fixed footer bar (its centre at about y=860 in a 900 px viewport) until the page scrolls. */
+    public static readonly UnderFooterHtml = `<!doctype html><body style="margin:0">
+<div id="scroller" style="height:900px;overflow:auto">
+  <div style="height:850px">Add a hive</div>
+  <div style="height:20px"><span>hv-row-1</span> <button style="height:20px" onclick="document.body.dataset.clicked = 'leave'">Leave</button></div>
+  <div style="height:600px"></div>
+</div>
+<div style="position:fixed;left:0;right:0;bottom:0;height:80px;background:#eee" onclick="document.body.dataset.clicked = 'footer'">footer</div></body>`
+
     public static async Clicked(page: Page): Promise<string | undefined>
     {
         return page.evaluate(() => document.body.dataset.clicked)
@@ -42,6 +51,15 @@ describe('PlaywrightJourneyPage clicks', () =>
     {
         const page = await browser.newPage({ viewport: ClickFixture.Viewport })
         await page.setContent(ClickFixture.Html)
+        await new PlaywrightJourneyPage(page).ClickTextNear('Leave', 'hv-row-1')
+        assert.equal(await ClickFixture.Clicked(page), 'leave')
+        await page.close()
+    })
+
+    it('wheels a target near the viewport edge clear of a fixed footer before clicking it', async () =>
+    {
+        const page = await browser.newPage({ viewport: ClickFixture.Viewport })
+        await page.setContent(ClickFixture.UnderFooterHtml)
         await new PlaywrightJourneyPage(page).ClickTextNear('Leave', 'hv-row-1')
         assert.equal(await ClickFixture.Clicked(page), 'leave')
         await page.close()
