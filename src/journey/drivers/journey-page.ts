@@ -123,6 +123,8 @@ export class PlaywrightJourneyPage implements IJourneyPage
     private static readonly ScrollSettleMs = 150
     /** The share of the viewport's height, at its top and its bottom, a click target is first wheeled out of. */
     private static readonly EdgeBand = 0.1
+    /** A wheel that moved the target less than this has reached the end of the scroll. */
+    private static readonly SettledPx = 1
     private static readonly OutsideViewport = 'the text to click stays outside the viewport after scrolling to it: '
     private static readonly NoValue = ''
     /** One drawn line of a Mural text element. */
@@ -389,6 +391,7 @@ export class PlaywrightJourneyPage implements IJourneyPage
     {
         const P = PlaywrightJourneyPage
         const viewport = this.page.viewportSize()
+        let lastY: number | undefined
         for (let attempt = 0; ; attempt++)
         {
             const box = await target.boundingBox()
@@ -398,9 +401,12 @@ export class PlaywrightJourneyPage implements IJourneyPage
             }
             const x = box.x + box.width / 2
             const y = box.y + box.height / 2
-            // Inside a band clear of the viewport's edges: a fixed header or footer over the scrolling region takes no click.
+            // Inside a band clear of the viewport's edges (a fixed header or footer over the scrolling region takes no click),
+            // or anywhere inside the viewport once the scroll moves it no further (the last row of a page).
             const margin = viewport === null ? 0 : viewport.height * P.EdgeBand
-            if (viewport === null || (y >= margin && y < viewport.height - margin && x >= 0 && x < viewport.width))
+            const inside = viewport === null || (y >= 0 && y < viewport.height && x >= 0 && x < viewport.width)
+            const settled = lastY !== undefined && Math.abs(y - lastY) < P.SettledPx
+            if (viewport === null || (inside && ((y >= margin && y < viewport.height - margin) || settled)))
             {
                 await this.page.mouse.click(x, y)
                 return
@@ -413,6 +419,7 @@ export class PlaywrightJourneyPage implements IJourneyPage
             await this.page.mouse.move(Math.min(Math.max(x, 0), viewport.width - 1), viewport.height / 2)
             await this.page.mouse.wheel(0, y - viewport.height / 2)
             await this.page.waitForTimeout(P.ScrollSettleMs)
+            lastY = y
         }
     }
 }
