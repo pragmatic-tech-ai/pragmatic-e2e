@@ -85,6 +85,7 @@ export class CabinetHivesPage
     private static readonly NoSuggestion = 'no suggested address yet'
     private static readonly LabelKept = 'the hive address box to keep the run\'s label'
     private static readonly LabelBlanked = 'the hive address box did not keep the label'
+    private static readonly WholeCommandPattern = /^\s*helm install .*tls\.mode=\S+\s*$/
     private static readonly LineBreak = /\r?\n/
     private static readonly Space = ' '
 
@@ -171,10 +172,18 @@ export class CabinetHivesPage
         }, H.SuggestBudgetMs, H.PressIntervalMs)
     }
 
-    /** The install command's text: the page's lines between the "Install command" caption and the "Enrolment code" one, joined. */
+    /**
+     * The install command's text: the one element that is the whole `helm install ... tls.mode=...` command, or, when the page
+     * wraps it over several elements, the page's lines between the "Install command" caption and the "Enrolment code" one.
+     */
     private async CommandText(page: IJourneyPage): Promise<string>
     {
         const H = CabinetHivesPage
+        const whole = await page.TextMatching(H.WholeCommandPattern)
+        if (whole !== H.NoValue)
+        {
+            return whole.trim()
+        }
         const lines = (await page.BodyText()).split(H.LineBreak).map(line => line.trim()).filter(line => line.length > 0)
         const from = lines.indexOf(H.InstallCaption)
         if (from < 0)

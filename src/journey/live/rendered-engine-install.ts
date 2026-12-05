@@ -33,6 +33,12 @@ export class RenderedEngineInstall
     private static readonly OtherNamespace = 'the cabinet\'s install command names another namespace than the engine\'s: '
     private static readonly NoSetting = 'the cabinet\'s install command has no setting '
     private static readonly OtherSetting = 'the cabinet\'s install command sets another value than the run\'s for '
+    private static readonly ExactSettings: ReadonlyMap<string, string | null> = new Map<string, string | null>([
+        ['level', 'connected'], ['hosted', 'false'], [RenderedEngineInstall.TenantSetting, null], ['console.host', null],
+        ['console.address', 'relayed-hive-subdomain'], ['tls.mode', 'self-signed'],
+    ])
+    private static readonly ExtraKey = "the cabinet's install command sets a key the relayed command does not: "
+    private static readonly Twice = "the cabinet's install command sets twice: "
     private static readonly AcmeInCommand = 'the cabinet\'s install command names an ACME directory (only the test harness sets it)'
 
     private constructor(public readonly Version: string, private readonly settings: ReadonlyArray<readonly [string, string]>)
@@ -99,7 +105,40 @@ export class RenderedEngineInstall
         {
             throw new Error(R.AcmeInCommand)
         }
-        return new RenderedEngineInstall(version, settings)
+        const install = new RenderedEngineInstall(version, settings)
+        install.RequireExactSettings()
+        return install
+    }
+
+    /** The relayed command sets exactly these keys, each once, to these values (null: any value the caller then checks). */
+    private RequireExactSettings(): void
+    {
+        const R = RenderedEngineInstall
+        for (const [name] of this.settings)
+        {
+            if (!R.ExactSettings.has(name))
+            {
+                throw new Error(R.ExtraKey + name)
+            }
+            if (this.settings.filter(([other]) => other === name).length > 1)
+            {
+                throw new Error(R.Twice + name)
+            }
+        }
+        for (const [name, expected] of R.ExactSettings)
+        {
+            if (expected === null)
+            {
+                if (this.Setting(name) === undefined)
+                {
+                    throw new Error(R.NoSetting + name)
+                }
+            }
+            else
+            {
+                this.Require(name, expected)
+            }
+        }
     }
 
     /** The value the command sets for `name` (the last one, as helm applies it), or undefined. */

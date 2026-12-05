@@ -108,6 +108,17 @@ describe('RenderedEngineInstall', () =>
         assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --post-renderer evil', Tenant), /unknown/)
         assert.throws(() => RenderedEngineInstall.Parse('', Tenant), /does not name the engine chart/)
     })
+
+    it('requires exactly the six relayed settings with their values: any other key, a missing key or a wrong value is refused', () =>
+    {
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --set tls.secretName=YOUR-TLS-SECRET', Tenant), /sets a key the relayed command does not/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --set acme.directory=https://x.example/dir', Tenant), /sets a key the relayed command does not/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --set console.port=28443', Tenant), /sets a key the relayed command does not/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text.replace(' --set hosted=false', ''), Tenant), /has no setting hosted/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text.replace('hosted=false', 'hosted=true'), Tenant), /another value than the run's for hosted/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text.replace('level=connected', 'level=standalone'), Tenant), /another value than the run's for level/)
+        assert.throws(() => RenderedEngineInstall.Parse(RenderedRelayed.Text + ' --set level=connected', Tenant), /sets twice: level/)
+    })
 })
 
 /** helm and kubectl, standing in: records every argument vector; the agent pod can be listed and deleted. */
@@ -315,6 +326,8 @@ class EnrolWorld
     public Left = false
     public ConnectedLevel = ''
     public PickedRelayed = false
+    /** The page shows the command as one text element and no captions (instead of wrapped lines between captions). */
+    public WholeCommand = false
 
     public constructor()
     {
@@ -361,9 +374,9 @@ class EnrolWorld
             // The platform's suggestion pre-fills the label box.
             p.InputValues.set(H.LabelSelector, 'journey-suggested-7x2k')
         })
-        p.OnClick.set(H.StartButton, () => this.ShowCabinet([
-            H.InstallCaption, ...RenderedRelayed.Lines, H.CodeCaption, Code,
-        ]))
+        p.OnClick.set(H.StartButton, () => this.ShowCabinet(this.WholeCommand
+            ? [RenderedRelayed.Text, Code]
+            : [H.InstallCaption, ...RenderedRelayed.Lines, H.CodeCaption, Code]))
         p.OnClick.set(H.LeaveButton, () =>
         {
             this.Left = true
@@ -434,6 +447,15 @@ describe('RelayedInstallAndEnrolLeg', () =>
         assert.ok(world.Browser.Console.Calls.some(call => call.startsWith('fill ' + EngineConsolePage.CodeSelector) && call.endsWith(' ' + Code)), 'the one-time code is typed into the console')
         assert.ok(world.Browser.Console.Calls.includes('click ' + EngineConsolePage.ConnectButton + ' near ' + Host + EngineConsolePage.RelayedAddressSuffix), 'Connect is pressed next to the relayed address option')
         assert.ok(!world.Evidence.Sink.Lines.join('\n').includes(Code), 'the code is never logged')
+        world.Evidence.Folder.Dispose()
+    })
+
+    it('reads a command the page shows as one element by that element, with no caption bounds', async () =>
+    {
+        const world = new EnrolWorld()
+        world.WholeCommand = true
+        await world.Leg().Run(world.Context)
+        assert.equal(world.Runner.Calls.filter(call => call[0] === 'helm' && call.includes('install')).length, 1)
         world.Evidence.Folder.Dispose()
     })
 
