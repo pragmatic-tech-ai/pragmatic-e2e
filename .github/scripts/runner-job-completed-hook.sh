@@ -12,7 +12,8 @@
 # installed next to it.
 set -uo pipefail
 
-export STAFF_HIVE_URL="${STAFF_HIVE_URL:-https://pragmatic-001-ec7y.hives.pragmatic-tech.ai/}"
+# The staff console URL comes from the staff marker (/etc/pragmatic/staff-placement line 2) inside hosted-window.sh
+# unless STAFF_HIVE_URL is set; the staff placement id is never hard-coded here (the hive is re-placed after incidents).
 
 workspace_script="${GITHUB_WORKSPACE:-}/.github/scripts/hosted-window.sh"
 installed_script="$(dirname "$0")/hosted-window.sh"

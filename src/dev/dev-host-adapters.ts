@@ -18,6 +18,7 @@ import { HostedCluster, HostedClusters, type ConsoleReach } from '../journey/liv
 import { NodeProcessRunner } from '../journey/live/process-runner.js'
 import { WaitObservation, Waiter } from '../journey/waiter.js'
 import { LocalCentralLogin } from './local-central-login.js'
+import { StaffHiveGuard } from './staff-hive-guard.js'
 import {
     DevHostNames, DevHostReadyKind,
     type DevHostOptions, type DevHostSeams, type DevHostServiceSpec, type HiveView, type ICentralLoginTokens, type HostReport, type IDevHostRuntime, type IHostAgentClient, type IKindRunner, type IPlacementClient, type IReleaseCatalogue, type IRunningService, type TlsMaterial,
@@ -181,7 +182,7 @@ export class OperatorReleaseCatalogue implements IReleaseCatalogue
     }
 }
 
-/** The kind CLI: the cluster names and `delete cluster --name`. */
+/** The kind CLI: the cluster names and `delete cluster --name` (never the staff hive's cluster without the override: StaffHiveGuard). */
 export class KindCliRunner implements IKindRunner
 {
     private static readonly Kind = 'kind'
@@ -203,7 +204,7 @@ export class KindCliRunner implements IKindRunner
     private static readonly Eol = '\n'
     private static readonly NoKindGateway = 'the kind docker network has no IPv4 gateway'
 
-    public constructor(private readonly exec: IExecFile = new NodeExecFile())
+    public constructor(private readonly exec: IExecFile = new NodeExecFile(), private readonly guard: StaffHiveGuard = new StaffHiveGuard())
     {
     }
 
@@ -217,6 +218,7 @@ export class KindCliRunner implements IKindRunner
     public async DeleteCluster(name: string): Promise<void>
     {
         const K = KindCliRunner
+        this.guard.RequireMayDelete(name)
         await this.exec.Run(K.Kind, [...K.DeleteArgs, name])
     }
 
