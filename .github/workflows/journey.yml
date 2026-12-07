@@ -7,18 +7,20 @@
 # `hive` distro (systemd service, label `hive-laptop`). It spends Paddle sandbox + Identity Platform quota + a
 # journey.pragmatic-lab.com TXT per run, so it is weekly, never on push.
 #
-# The Hosted path needs the one host-agent slot held by the live staff hive, so the schedule stands that hive down and
-# restores it around the run (Option B: stop the staff kind node + host agent 1->2 slots, reverse after; agent recipe
-# `journey-hosted-slot-window-procedure`). That is wired below as the `Stand down` / `Restore` steps, gated on the
-# Hosted path actually being requested. Restore runs with `if: always()` and is the ONE step allowed to fail the
-# workflow, so a run that leaves staff sign-in down pages the owner. The journey step itself is report-only.
+# The Hosted path needs the one host-agent slot held by the live staff hive, so the run stands that hive down and
+# restores it around the journey (Option B: stop the staff kind node + host agent 1->2 slots, reverse after; agent recipe
+# `journey-hosted-slot-window-procedure`). The ONLY supported way is `hosted-window.sh around -- <journey>`: it refuses
+# without PRAGMATIC_ALLOW_STAFF_HIVE_STANDDOWN=1 (set on that step only), stops only the staff node (identified by
+# /etc/pragmatic/staff-placement or the pragmatic-001 host-agent record, never by a hard-coded id), and restores on EXIT
+# whatever happens to the journey. The staff hive lost its cluster on 2026-12-05 after a hand `docker stop`; never stand
+# it down by hand.
 #
-# A cancelled run (not a failure) skips the `if: always()` Restore step, so the staff hive would stay stood down. The
-# runner's job-completed hook (.github/scripts/runner-job-completed-hook.sh, installed on the runner and wired via its
-# .env ACTIONS_RUNNER_HOOK_JOB_COMPLETED) covers that: it runs after EVERY job, including a cancelled one, and calls
-# `hosted-window.sh restore-if-needed`, which restores only when the staff hive is actually down (so it is a no-op after
-# a clean run and for the non-Hosted paths). Set the repository variable STAFF_HIVE_URL to the staff hive's public
-# sign-in URL to have Restore (and the backstop) additionally assert a 200 before declaring success.
+# `Verify staff hive` runs with `if: always()` and is the ONE step allowed to fail the workflow, so a run that leaves
+# staff sign-in down pages the owner. The journey step itself is report-only. A cancelled run kills the journey step
+# (its EXIT trap still restores on SIGTERM) and skips the `if: always()` step; the runner's job-completed hook
+# (.github/scripts/runner-job-completed-hook.sh, wired via the runner's .env ACTIONS_RUNNER_HOOK_JOB_COMPLETED) runs after
+# EVERY job and calls `hosted-window.sh restore-if-needed`, a no-op unless the staff hive is actually stood down. Set the
+# repository variable STAFF_HIVE_URL to the staff hive's public console URL to add a 200 check.
 
 name: journey
 
@@ -52,18 +54,23 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Playwright Chromium
         run: npx playwright install --with-deps chromium
-      - name: Stand down staff hive (Hosted path only)
-        if: contains(env.JOURNEY_PATHS, 'hosted')
-        run: bash .github/scripts/hosted-window.sh stand-down
-      - name: Journey (report-only)
+      - name: Journey (report-only; the Hosted path inside the staff-hive window)
         id: journey
         continue-on-error: true
-        run: npm run journey -- --paths "$JOURNEY_PATHS"
-      - name: Restore staff hive (Hosted path only)
-        if: always() && contains(env.JOURNEY_PATHS, 'hosted')
         env:
           STAFF_HIVE_URL: ${{ vars.STAFF_HIVE_URL }}
-        run: bash .github/scripts/hosted-window.sh restore
+        run: |
+          if [[ "$JOURNEY_PATHS" == *hosted* ]]
+          then
+            PRAGMATIC_ALLOW_STAFF_HIVE_STANDDOWN=1 bash .github/scripts/hosted-window.sh around -- npm run journey -- --paths "$JOURNEY_PATHS"
+          else
+            npm run journey -- --paths "$JOURNEY_PATHS"
+          fi
+      - name: Verify staff hive (restores if still stood down)
+        if: always()
+        env:
+          STAFF_HIVE_URL: ${{ vars.STAFF_HIVE_URL }}
+        run: bash .github/scripts/hosted-window.sh restore-if-needed && bash .github/scripts/hosted-window.sh verify
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
