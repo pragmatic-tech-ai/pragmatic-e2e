@@ -1,23 +1,56 @@
 import { test } from 'node:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Evidence, EvidenceFilter } from '../../../journey/evidence.js'
+import { EnvironmentSetupLeg } from '../../../journey/legs/environment-setup-leg.js'
+import { NodeProcessRunner } from '../../../journey/live/process-runner.js'
+import { KindScenarioComposition } from '../../../runtime/backend/kind-scenario-composition.js'
+import { KindStackBackend } from '../../../runtime/backend/kind-stack-backend.js'
+import { LiveGate } from '../../../runtime/backend/live-gate.js'
+import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runner.js'
+import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
 
 /**
- * SP0 capstone: a remote app deploys to a Docker runtime environment and a browser renders a live environment value.
+ * SP0 capstone: a remote app deploys to a runtime environment and a browser renders a live environment value.
  *
- * Named skip. The subject was the Docker bring-up itself: an in-process bundle generated for a single local-mode
- * environment (provisioned-secrets bearer login at /auth/login, browser-login cookie route, direct WebSocket on a
- * published host port) running in the pragmatic-server:sp0 image. The two-runtime backend seam provisions kind and
- * standing environments only (there is no Docker backend), and a provisioned environment's handle carries the tenant
- * console, realm issuer and platform edge, not a runtime WebSocket or app URL nor a bundle bearer login. The Docker
- * composition retired to the console repo; see retired-to-console-repo.md. Reinstating the deploy-then-browser-render
- * assertion needs the environment endpoint (WebSocket URL + app URL) and an owner-token route exposed on the handle.
+ * Live (kind) only: it provisions an environment through the server runtime, has Plexus author + publish + deploy the
+ * hello app to it (deploy path a), then a signed-in browser reads the served app and asserts the value the environment
+ * serves. Gated by `LiveGate` (E2E_LIVE=1, E2E_BACKEND=kind, PRAGMATIC_PLEXUS_REPO); skipped everywhere else.
  */
 class Sp0Capstone
 {
-    public static readonly Title = 'SP0 capstone: a remote app deploys to a Docker runtime environment and a browser renders a live environment value'
-    public static readonly SkipReason = 'SKIP sp0-capstone: the backend seam provisions kind/standing only (no Docker backend) and the environment handle exposes no runtime WS/app URL; Docker bring-up retired to pragmatic-platform-admin'
+    public static readonly Title = 'SP0 capstone: a remote app deploys to a runtime environment and a browser renders a live environment value'
+    public static readonly AppId = 'hello-app'
+    public static readonly ExpectedValue = 'hello from the tenant'
+    public static readonly EvidencePrefix = 'sp0-evidence-'
+
+    public static async Run(): Promise<void>
+    {
+        const C = Sp0Capstone
+        const folder = mkdtempSync(join(tmpdir(), C.EvidencePrefix))
+        const plexus = new PlexusLegRunnerOptions(process.env[LiveGate.PlexusRepoVar] ?? '', new NodeProcessRunner(), new Evidence(folder, new EvidenceFilter([], [])))
+        const composed = await KindScenarioComposition.Compose(new KindStackBackend(), plexus)
+        try
+        {
+            // The client runtime's leg runner drives the fixed `journey` environment name.
+            const spec = { Name: EnvironmentSetupLeg.Environment, Template: Template.RuntimePostgres, Type: EnvType.Runtime }
+            await composed.Scenario.Run(spec, async (session, provisioned) =>
+            {
+                session.AssertSignedIn()
+                await session.AuthorAndDeploy(provisioned.Credentials, C.AppId)
+                await session.ProveServedApp(provisioned.Credentials, C.AppId, C.ExpectedValue)
+            })
+        }
+        finally
+        {
+            await composed.Close()
+            rmSync(folder, { recursive: true, force: true })
+        }
+    }
 }
 
-console.log(Sp0Capstone.SkipReason)
-test(Sp0Capstone.Title, { skip: Sp0Capstone.SkipReason }, () =>
+test(Sp0Capstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: 30 * 60_000 }, async () =>
 {
+    await Sp0Capstone.Run()
 })

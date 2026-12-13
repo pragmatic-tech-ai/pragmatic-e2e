@@ -5,6 +5,7 @@ import { JourneyKeys } from '../../journey/legs/journey-keys.js'
 import type { Credentials } from './credentials.js'
 import type { EnvironmentHandle } from './environment-handle.js'
 import type { ILegRunner } from './leg-runner.js'
+import { AuthorDeployLeg, LegDrivenSurface, PlaywrightServedAppBrowser, ServedAppProofLeg } from './plexus-legs.js'
 import { PlexusLegRunner, type PlexusLegRunnerOptions } from './plexus-leg-runner.js'
 import { PlexusSession, UndrivenSurface, type IPlexusSurface } from './plexus-session.js'
 
@@ -25,7 +26,8 @@ export class ClientRuntime
     /** A runtime whose runner launches the real Plexus (Electron, under Xvfb on the hive) through the PlexusLeg. */
     public static ForPlexus(options: PlexusLegRunnerOptions): ClientRuntime
     {
-        return new ClientRuntime(new PlexusLegRunner(options))
+        const surface = new LegDrivenSurface(new AuthorDeployLeg(options.PlexusRepo, options.Executor), new ServedAppProofLeg(new PlaywrightServedAppBrowser()))
+        return new ClientRuntime(new PlexusLegRunner(options), surface)
     }
 
     public async LaunchAgainst(env: EnvironmentHandle, creds: Credentials): Promise<PlexusSession>

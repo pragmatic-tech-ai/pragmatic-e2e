@@ -121,7 +121,7 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
             return { Handle: handle, Credentials: minted.Credentials }
         }
         const account = await this.accounts.Mint(spec.Name, environment.environmentId, origin, AccountKind.Owner)
-        return { Handle: handle, Credentials: minted.Credentials.WithAccountToken(account.TokenFile) }
+        return { Handle: handle, Credentials: minted.Credentials.WithAccount(account.Email, account.PasswordFile, account.TokenFile) }
     }
 
     public async Teardown(spec: ScenarioSpec): Promise<void>

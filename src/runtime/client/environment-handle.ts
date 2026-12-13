@@ -9,6 +9,7 @@ export class EnvironmentHandle
     private static readonly HttpsProtocol = 'https:'
     private static readonly PathSeparator = '/'
     private static readonly Unset = ''
+    private static readonly EnvironmentQuery = 'environment'
     private static readonly NoAppUrl = 'this environment handle has no app url (no per-environment reach was opened for it)'
     private static readonly NoRuntimeWsUrl = 'this environment handle has no runtime websocket url (no per-environment reach was opened for it)'
 
@@ -47,6 +48,12 @@ export class EnvironmentHandle
             throw new Error(EnvironmentHandle.NoRuntimeWsUrl)
         }
         return this.runtimeWsUrl
+    }
+
+    /** The environment's server-side id (what the served app's paths and logins are keyed by), read from the runtime websocket url. */
+    public get EnvironmentId(): string
+    {
+        return new URL(this.RuntimeWsUrl).searchParams.get(EnvironmentHandle.EnvironmentQuery) ?? EnvironmentHandle.Unset
     }
 
     /** The same handle plus its per-environment runtime endpoint. */
