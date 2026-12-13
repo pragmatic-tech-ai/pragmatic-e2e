@@ -17,6 +17,9 @@ export class AuthorDeployLeg
     private static readonly Newlines = /[\r\n]+$/
     private static readonly Blank = ''
     private static readonly Redacted = '[redacted]'
+    private static readonly HttpsProtocol = 'https:'
+    private static readonly HttpsPort = '443'
+    private static readonly HttpPort = '80'
     private static readonly FlagOn = '1'
     private static readonly SignInRealm = 'realm'
     private static readonly IdpLoginBrowser = 'browser'
@@ -40,6 +43,7 @@ export class AuthorDeployLeg
     private static readonly EnvEnvironment = 'PLEXUS_JOURNEY_ENVIRONMENT'
     private static readonly EnvConsoleAddress = 'PLEXUS_JOURNEY_CONSOLE_ADDRESS'
     private static readonly EnvAppId = 'PLEXUS_CAPSTONE_APP_ID'
+    private static readonly EnvExpectedText = 'PLEXUS_CAPSTONE_EXPECTED_TEXT'
     private static readonly EnvAppUrl = 'PLEXUS_CAPSTONE_APP_URL'
     private static readonly EnvRuntimeWsUrl = 'PLEXUS_CAPSTONE_RUNTIME_WS_URL'
     private static readonly EnvEnvironmentId = 'PLEXUS_CAPSTONE_ENVIRONMENT_ID'
@@ -61,7 +65,8 @@ export class AuthorDeployLeg
         const env = request.Environment
         const creds = request.Credentials
         const password = readFileSync(creds.PasswordFile, L.Utf8).replace(L.Newlines, L.Blank)
-        const consolePort = new URL(env.ConsoleUrl).port
+        const consoleUrl = new URL(env.ConsoleUrl)
+        const consolePort = consoleUrl.port.length > 0 ? consoleUrl.port : (consoleUrl.protocol === L.HttpsProtocol ? L.HttpsPort : L.HttpPort)
         const target = L.Loopback + L.PortColon + consolePort
         const resolverRules = [env.ConsoleHost, env.IdpHost, env.Name + L.HostSeparator + env.ConsoleHost].map(host => L.MapPrefix + host + L.HostTargetSpace + target).join(L.MapSeparator)
         const environment = {
@@ -80,6 +85,7 @@ export class AuthorDeployLeg
             [L.EnvEnvironment]: env.Name,
             [L.EnvConsoleAddress]: env.ConsoleUrl,
             [L.EnvAppId]: request.AppId,
+            [L.EnvExpectedText]: request.ExpectedText,
             [L.EnvAppUrl]: env.AppUrl,
             [L.EnvRuntimeWsUrl]: env.RuntimeWsUrl,
             [L.EnvEnvironmentId]: env.EnvironmentId,
@@ -87,7 +93,8 @@ export class AuthorDeployLeg
         const result = await this.executor.Execute(L.Program, L.SpecArgv, new ProcessOptions(join(this.plexusRepo, L.AppFolder), environment), L.SpecTimeoutMs)
         if (!result.Ok)
         {
-            const tail = (result.Stdout + result.Stderr).split(password).join(L.Redacted).slice(-L.TailChars)
+            const output = result.Stdout + result.Stderr
+            const tail = (password.length > 0 ? output.split(password).join(L.Redacted) : output).slice(-L.TailChars)
             throw new Error(L.SpecFailed + String(result.Code) + L.OutputTail + tail)
         }
     }
@@ -179,7 +186,7 @@ export class ServedAppProofLeg
         const text = await this.browser.RenderedText(target, request.ExpectedText)
         if (!text.includes(request.ExpectedText))
         {
-            throw new Error(L.NotRendered + request.ExpectedText + L.Missing + text.split(password).join(L.Blank).slice(0, L.PreviewChars))
+            throw new Error(L.NotRendered + request.ExpectedText + L.Missing + (password.length > 0 ? text.split(password).join(L.Blank) : text).slice(0, L.PreviewChars))
         }
     }
 }

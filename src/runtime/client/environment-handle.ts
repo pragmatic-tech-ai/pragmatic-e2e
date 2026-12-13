@@ -1,3 +1,4 @@
+import { RuntimeEndpoint } from '../server/runtime-endpoint.js'
 /**
  * The client runtime's input contract: which environment to drive. The tenant console it signs in at, the tenant realm
  * issuer the console names, and the platform edge. It holds addresses only, never a secret.
@@ -9,7 +10,6 @@ export class EnvironmentHandle
     private static readonly HttpsProtocol = 'https:'
     private static readonly PathSeparator = '/'
     private static readonly Unset = ''
-    private static readonly EnvironmentQuery = 'environment'
     private static readonly NoAppUrl = 'this environment handle has no app url (no per-environment reach was opened for it)'
     private static readonly NoRuntimeWsUrl = 'this environment handle has no runtime websocket url (no per-environment reach was opened for it)'
 
@@ -53,7 +53,7 @@ export class EnvironmentHandle
     /** The environment's server-side id (what the served app's paths and logins are keyed by), read from the runtime websocket url. */
     public get EnvironmentId(): string
     {
-        return new URL(this.RuntimeWsUrl).searchParams.get(EnvironmentHandle.EnvironmentQuery) ?? EnvironmentHandle.Unset
+        return new URL(this.RuntimeWsUrl).searchParams.get(RuntimeEndpoint.EnvironmentQueryKey) ?? EnvironmentHandle.Unset
     }
 
     /** The same handle plus its per-environment runtime endpoint. */

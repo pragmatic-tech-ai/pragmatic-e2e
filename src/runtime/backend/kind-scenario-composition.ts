@@ -82,9 +82,17 @@ export class KindScenarioComposition
     public static async Compose(backend: KindStackBackend, plexus: PlexusLegRunnerOptions): Promise<ComposedScenario>
     {
         const stack = await backend.Provision()
-        const reach = await backend.ReadReach()
-        const composed = KindScenarioComposition.Build(stack, reach, ClientRuntime.ForPlexus(plexus), new CompositionSeams(), backend)
-        return composed
+        try
+        {
+            const reach = await backend.ReadReach()
+            return KindScenarioComposition.Build(stack, reach, ClientRuntime.ForPlexus(plexus), new CompositionSeams(), backend)
+        }
+        catch (error)
+        {
+            // The stack is already up: a failed composition must not orphan the cluster.
+            await backend.Teardown().catch(() => undefined)
+            throw error
+        }
     }
 
     /** Wires the provisioner with reach AND accounts (the carry-forward: neither is optional on this path). */

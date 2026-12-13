@@ -5,7 +5,9 @@ export class RuntimeEndpoint
     private static readonly WsScheme = 'ws:'
     private static readonly WssScheme = 'wss:'
     private static readonly AuthoritySep = '//'
-    private static readonly WsEnvironmentQuery = '/?environment='
+    /** The query key naming the environment on the runtime websocket (read back by `EnvironmentHandle`). */
+    public static readonly EnvironmentQueryKey = 'environment'
+    private static readonly WsEnvironmentQuery = '/?' + RuntimeEndpoint.EnvironmentQueryKey + '='
 
     /** The environment server's WebSocket for an http origin: same host and port, ws scheme, `/?environment=<id>`. */
     public static WsUrlOf(httpOrigin: string, environmentId: string): string

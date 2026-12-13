@@ -10,7 +10,9 @@ export class AuthorDeployRequest
         public readonly Environment: EnvironmentHandle,
         public readonly Credentials: Credentials,
         /** The app's id: where it is served (`/app/<environment>/<appId>/`). */
-        public readonly AppId: string)
+        public readonly AppId: string,
+        /** The text the deployed app must render: the one source the spec and the browser proof both read. */
+        public readonly ExpectedText: string)
     {
     }
 }
@@ -100,9 +102,9 @@ export class PlexusSession
     }
 
     /** Deploy path (a): Plexus authors the app and publishes it to this session's environment. */
-    public async AuthorAndDeploy(creds: Credentials, appId: string): Promise<void>
+    public async AuthorAndDeploy(creds: Credentials, appId: string, expectedText: string): Promise<void>
     {
-        await this.surface.AuthorAndDeploy(new AuthorDeployRequest(this.Environment, creds, appId))
+        await this.surface.AuthorAndDeploy(new AuthorDeployRequest(this.Environment, creds, appId, expectedText))
     }
 
     /** Browser proof: a signed-in browser at the environment's app url renders `expectedText`. */

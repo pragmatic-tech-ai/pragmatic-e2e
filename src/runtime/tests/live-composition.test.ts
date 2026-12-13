@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackendEnvironment } from '../backend/backend-provider.js'
 import { CompositionSeams, KindScenarioComposition } from '../backend/kind-scenario-composition.js'
+import { KindStackBackend, type IKindStack } from '../backend/kind-stack-backend.js'
+import { PlexusLegRunnerOptions } from '../client/plexus-leg-runner.js'
+import { Evidence, EvidenceFilter } from '../../journey/evidence.js'
 import { LiveGate } from '../backend/live-gate.js'
 import { Credentials } from '../client/credentials.js'
 import { EnvironmentHandle } from '../client/environment-handle.js'
@@ -141,7 +144,7 @@ describe('plexus legs', () =>
         try
         {
             const executor = new RecordingExecutor()
-            await new AuthorDeployLeg('/plexus', executor).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId))
+            await new AuthorDeployLeg('/plexus', executor).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId, T.Value))
             assert.equal(executor.Env?.PLEXUS_CAPSTONE_APP_ID, T.AppId)
             assert.equal(executor.Env?.PLEXUS_CAPSTONE_APP_URL, T.Origin)
             assert.equal(executor.Env?.PLEXUS_CAPSTONE_ENVIRONMENT_ID, T.EnvId)
@@ -159,8 +162,8 @@ describe('plexus legs', () =>
         const files = new Files()
         try
         {
-            await assert.rejects(new AuthorDeployLeg('/plexus', new RecordingExecutor(3)).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId)), /code 3/)
-            await assert.rejects(new AuthorDeployLeg(undefined, new RecordingExecutor()).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId)), /PRAGMATIC_PLEXUS_REPO/)
+            await assert.rejects(new AuthorDeployLeg('/plexus', new RecordingExecutor(3)).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId, T.Value)), /code 3/)
+            await assert.rejects(new AuthorDeployLeg(undefined, new RecordingExecutor()).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId, T.Value)), /PRAGMATIC_PLEXUS_REPO/)
         }
         finally
         {
@@ -196,5 +199,21 @@ describe('live gate', () =>
         assert.notEqual(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', E2E_BACKEND: 'kind' }), false)
         assert.notEqual(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
         assert.equal(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', E2E_BACKEND: 'kind', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
+    })
+})
+
+describe('compose failure', () =>
+{
+    it('test_compose_tears_the_stack_down_when_build_throws', async () =>
+    {
+        const calls: string[] = []
+        const stack: IKindStack = {
+            Up: async () => { calls.push('up') },
+            Down: async () => { calls.push('down') },
+            ReadDescriptor: async () => ({ platformAddress: T.Edge, tenantPlaneOrigin: T.ConsoleUrl, ownerEmail: 'o@x.test', ownerPasswordFile: join(tmpdir(), 'no-such-dir-xyz', 'pw'), kubeContext: 'ctx', idpCaFile: '/ca', realmIssuer: T.Issuer }),
+        }
+        const options = new PlexusLegRunnerOptions('/plexus', new RecordingExecutor(), new Evidence(tmpdir(), new EvidenceFilter([], [])))
+        await assert.rejects(KindScenarioComposition.Compose(new KindStackBackend(stack), options), /ENOENT/)
+        assert.deepEqual(calls, ['up', 'down'])
     })
 })

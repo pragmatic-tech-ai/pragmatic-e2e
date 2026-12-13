@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Evidence, EvidenceFilter } from '../../../journey/evidence.js'
 import { EnvironmentSetupLeg } from '../../../journey/legs/environment-setup-leg.js'
 import { NodeProcessRunner } from '../../../journey/live/process-runner.js'
-import { KindScenarioComposition } from '../../../runtime/backend/kind-scenario-composition.js'
+import { KindScenarioComposition, type ComposedScenario } from '../../../runtime/backend/kind-scenario-composition.js'
 import { KindStackBackend } from '../../../runtime/backend/kind-stack-backend.js'
 import { LiveGate } from '../../../runtime/backend/live-gate.js'
 import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runner.js'
@@ -28,24 +28,29 @@ class Sp0Capstone
     public static async Run(): Promise<void>
     {
         const C = Sp0Capstone
-        const folder = mkdtempSync(join(tmpdir(), C.EvidencePrefix))
-        const plexus = new PlexusLegRunnerOptions(process.env[LiveGate.PlexusRepoVar] ?? '', new NodeProcessRunner(), new Evidence(folder, new EvidenceFilter([], [])))
-        const composed = await KindScenarioComposition.Compose(new KindStackBackend(), plexus)
+        let folder: string | undefined
+        let composed: ComposedScenario | undefined
         try
         {
+            folder = mkdtempSync(join(tmpdir(), C.EvidencePrefix))
+            const plexus = new PlexusLegRunnerOptions(process.env[LiveGate.PlexusRepoVar] ?? '', new NodeProcessRunner(), new Evidence(folder, new EvidenceFilter([], [])))
+            composed = await KindScenarioComposition.Compose(new KindStackBackend(), plexus)
             // The client runtime's leg runner drives the fixed `journey` environment name.
             const spec = { Name: EnvironmentSetupLeg.Environment, Template: Template.RuntimePostgres, Type: EnvType.Runtime }
             await composed.Scenario.Run(spec, async (session, provisioned) =>
             {
                 session.AssertSignedIn()
-                await session.AuthorAndDeploy(provisioned.Credentials, C.AppId)
+                await session.AuthorAndDeploy(provisioned.Credentials, C.AppId, C.ExpectedValue)
                 await session.ProveServedApp(provisioned.Credentials, C.AppId, C.ExpectedValue)
             })
         }
         finally
         {
-            await composed.Close()
-            rmSync(folder, { recursive: true, force: true })
+            await composed?.Close()
+            if (folder !== undefined)
+            {
+                rmSync(folder, { recursive: true, force: true })
+            }
         }
     }
 }
