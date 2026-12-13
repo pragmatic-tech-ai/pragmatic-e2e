@@ -65,6 +65,9 @@ class SecurityCapstone
     private static readonly ReadPersonNames = 'MATCH (n:person) RETURN n.name'
     private static readonly ReadEdges = 'MATCH (n:assignment) RETURN n.role'
     private static readonly ReadProjects = 'MATCH (n:project) RETURN n.name'
+    private static readonly NonexistentPattern = /unknown|not exist|nonexistent|no such|not found|undefined/i
+    private static readonly EdgeReaderBlindAfterShare = 'reader must see the edge once the project endpoint is shared'
+    private static readonly EdgeStillVisible = 'reader must lose the edge once the project endpoint is unshared'
     private static readonly SalaryOwnerBlind = 'owner must see the secured salary'
     private static readonly SalaryReaderSees = 'reader must not see the secured salary'
     private static readonly PersonReaderBlind = 'reader must still read the unsecured person row'
@@ -239,12 +242,14 @@ class SecurityCapstone
         await shares.Share(env, CapstoneAppBuilder.ProjectConcept, projectId, subject, [PrivilegeAction.Read])
         assert.ok((await shares.ListShares(env, CapstoneAppBuilder.ProjectConcept, projectId)).grants.some(g => g.subject.id === readerPrincipal), C.ShareNotListed)
         assert.ok(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false), C.ProjectNotShared)
+        assert.ok(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false), C.EdgeReaderBlindAfterShare)
         await shares.Unshare(env, CapstoneAppBuilder.ProjectConcept, projectId, subject)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false)), C.ProjectStillShared)
+        assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false)), C.EdgeStillVisible)
     }
 
-    /** True when the read yields the marker. A denial counts as not revealed; so does any error when the field itself is secured (nonexistent to the caller). */
-    private static async Reveals(read: () => Promise<{ rows: unknown[][] }>, marker: string, anyError: boolean): Promise<boolean>
+    /** True when the read yields the marker. A denial counts as not revealed; so does an unknown-property error when the field itself is secured (nonexistent to the caller). Every other error is rethrown. */
+    private static async Reveals(read: () => Promise<{ rows: unknown[][] }>, marker: string, nonexistentField: boolean): Promise<boolean>
     {
         try
         {
@@ -252,7 +257,8 @@ class SecurityCapstone
         }
         catch (error)
         {
-            if (error instanceof AppDataDeniedError || anyError)
+            const nonexistent = nonexistentField && error instanceof Error && SecurityCapstone.NonexistentPattern.test(error.message)
+            if (error instanceof AppDataDeniedError || nonexistent)
             {
                 return false
             }

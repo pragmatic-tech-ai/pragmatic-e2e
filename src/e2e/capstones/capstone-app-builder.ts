@@ -48,15 +48,19 @@ export class CapstoneAppBuilder
     private static readonly ScratchOutName = 'scratch'
     private static readonly BuildFailed = 'remote build failed: '
     private static readonly AppName = 'capstone'
+    private static readonly ProjectType = 'application'
+    private static readonly ProjectName = 'capstone-app'
+    private static readonly PackageVersion = '0.1.0'
 
     private static readonly ProjectManifestText = JSON.stringify({
-        type: 'application',
-        name: 'capstone-app',
+        type: CapstoneAppBuilder.ProjectType,
+        name: CapstoneAppBuilder.ProjectName,
         version: 1,
-        id: 'capstone-app',
-        packageVersion: '0.1.0',
+        id: CapstoneAppBuilder.ProjectName,
+        packageVersion: CapstoneAppBuilder.PackageVersion,
     })
 
+    // The `task` concept text mirrors Sp1AppBuilder's private ModelText (not shared: it is private there and sp1 stays untouched).
     private static readonly ModelText = [
             'namespace sp1',
             '{',

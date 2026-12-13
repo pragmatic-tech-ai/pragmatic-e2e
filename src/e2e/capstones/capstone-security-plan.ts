@@ -39,10 +39,10 @@ export class CapstoneSecurityPlan
         {
             throw new Error(C.MissingConcept + missing.join(', '))
         }
-        const project = resolved[2]!
+        const [task, person, project] = resolved as [string, string, string]
         const base = SecurityCapstonePlan.Build(current, catalog, B.TaskConcept, who)
         // Secured replaces every Reader/read override, so the organization-wide ones are re-stated here (task + person only).
-        const widened = RuntimeReaderSecurity.Secured(base, who.Owner, [who.Reader], resolved.slice(0, 2))
+        const widened = RuntimeReaderSecurity.Secured(base, who.Owner, [who.Reader], [task, person])
         return {
             ...widened,
             roleOverrides: [
