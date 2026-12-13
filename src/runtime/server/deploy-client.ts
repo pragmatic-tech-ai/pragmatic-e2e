@@ -73,7 +73,20 @@ export class DeployClient implements IDeployClient
         }
         finally
         {
+            await DeployClient.CloseQuietly(connection)
+        }
+    }
+
+    /** Closes the connection; a close failure is dropped so it can never mask the deploy outcome. */
+    private static async CloseQuietly(connection: IDeployConnection): Promise<void>
+    {
+        try
+        {
             await connection.Close()
+        }
+        catch
+        {
+            // Intentionally ignored: the deploy result (or its error) is what the caller needs.
         }
     }
 

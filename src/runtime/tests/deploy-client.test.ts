@@ -21,6 +21,7 @@ class Rig
     public Closed = 0
     public DeployStatus: string = 'applied'
     public TokenStatus = 201
+    public CloseThrows = false
 
     public Client(): DeployClient
     {
@@ -44,7 +45,14 @@ class Rig
                     this.Deployed.push(p)
                     return { status: this.DeployStatus, reason: 'nope' }
                 },
-                Close: async () => { this.Closed++ },
+                Close: async () =>
+                {
+                    this.Closed++
+                    if (this.CloseThrows)
+                    {
+                        throw new Error('close boom')
+                    }
+                },
             }
         }
         return new DeployClient(owner, T.WsUrl, connect)
@@ -74,6 +82,16 @@ describe('DeployClient', () =>
         rig.DeployStatus = 'denied'
         await assert.rejects(() => rig.Client().Deploy(T.Env, T.Params), (e: Error) => /denied/.test(e.message) && /nope/.test(e.message) && !e.message.includes(T.Secret))
         assert.equal(rig.Closed, 1)
+    })
+
+    it('does not let a throwing Close mask the deploy failure, nor fail a successful deploy', async () =>
+    {
+        const rig = new Rig()
+        rig.CloseThrows = true
+        rig.DeployStatus = 'denied'
+        await assert.rejects(() => rig.Client().Deploy(T.Env, T.Params), /denied/)
+        rig.DeployStatus = 'applied'
+        await rig.Client().Deploy(T.Env, T.Params)
     })
 
     it('fails when the token mint is refused, without connecting', async () =>
