@@ -23,7 +23,7 @@ export interface ILoopEnvironments
     AdminGetSecurityCatalog(name: string): Promise<SecurityCatalogDto>
     /** A team's effective membership (synced and manual). */
     AdminListTeamMembers(name: string, team: string): Promise<TeamMemberDto[]>
-    /** The environment's security-change audit trail, oldest first as the server keeps it. */
+    /** The environment's security-change audit trail, in the order the server returns it. */
     AdminListSecurityChanges(name: string): Promise<SecurityChangesDto[]>
 }
 
