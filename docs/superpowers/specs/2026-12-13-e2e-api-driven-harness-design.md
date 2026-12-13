@@ -134,10 +134,20 @@ a standing environment).
    runtime (self-contained, reproducible). Alternative/escape hatch: run against a **standing
    environment** (e.g. `pragmatic-dev`) when provisioning is too heavy for a given test.
    **Recommend: provision-per-run by default, standing-env as an opt-in for expensive cases.**
-2. **What backend the server runtime drives.** **Recommend: pinned published console images**
-   (GHCR + `CI_TOKEN`, reproducible, current generation) started by a lightweight local runtime
-   — *not* console source checkouts, and *not* a kind cluster except where a test genuinely
-   needs the hosted-enrolment topology (today only `live-loop`'s own scenario).
+2. **What backend the server runtime drives. (DECIDED 2026-12-13: both, selectable.)** The
+   console is *not* a standalone service — it self-applies into a kube cluster
+   (`console-self-apply`, `kube-configuration-applier`) and reaches environments in-cluster, so a
+   "published image + Postgres, no kind" backend cannot serve `tenant.environment.create`. The
+   backend is therefore a **selectable seam** with two implementations, chosen at run time
+   (e.g. `E2E_BACKEND=kind|standing`):
+   - **`kind` — local kind/helm stack** (generalize `live-loop`'s existing stack; real,
+     reproducible, self-contained; pulls pinned published images into the cluster).
+     Eugene's recommended default for self-contained runs.
+     - **`standing` — an existing hive** (e.g. `pragmatic-dev`) reached with credentials supplied
+     via the standard secret-file mechanism (never pasted into code or chat). For fast runs
+     against a live environment.
+   The server-runtime *code* is identical for both; only the `EnvironmentHandle`/credentials it is
+   handed differ.
 3. **Test-only inspection endpoints.** Where a server-runtime assertion needs backend state that
    no API/agentic read exposes, may the plan **add a minimal, test-only inspection endpoint** to
    the console (owner-approved console-repo change) rather than drop the assertion?

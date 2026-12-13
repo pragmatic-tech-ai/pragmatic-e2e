@@ -19,6 +19,10 @@
 - Secrets (Owner password, realm tokens) go to private temp files, never env values or logs.
 - Each phase leaves its suite green **on the hive**; that run is the verification of record.
 
+## Verification approach
+
+The foundation tasks (1–6) are **unit-tested against fixtures** — request building, response parsing, auth-header handling, selection logic, scenario orchestration with a faked backend — so they need no live cluster and run fast under a fresh implementer. **Live integration** against a real backend is concentrated at two points: the **Task 7 integration checkpoint** (provision + operator-login under `E2E_BACKEND=kind`, and `standing` when creds are supplied) and the **per-suite migrations (8–10)**, which run on the hive. This is also where Task 1's wire fixtures are **re-pinned against a live response** and the `*/status` enums are set from real values.
+
 ## Review Focus
 
 - **Residual coupling:** after each phase, `grep -r pragmatic-tenant-plane src` for the touched area must be empty (import lines; a doc-comment mention is not an import). Pin this with a test in Task 8 that asserts the whole `src` tree has no tenant-plane import.
@@ -125,19 +129,24 @@
 - [ ] **Step 4: Run the test, expect PASS** on the hive.
 - [ ] **Step 5: Commit.**
 
-## Task 7: Lightweight local runtime (published images)
+## Task 7: Backend provider seam — kind-stack and standing-hive (selectable)
+
+> **Decision (2026-12-13):** the console self-applies into a kube cluster, so a "published image + Postgres, no kind" backend cannot serve environment creation. The backend is a **selectable seam** with two implementations, chosen at run time (`E2E_BACKEND=kind|standing`). The server-runtime code is identical for both.
 
 **Files:**
-- Create: `src/runtime/local/local-backend.ts` (`LocalBackend.Start`: run pinned published console images + their Postgres, expose base URL/WS, tear down)
-- Create: `src/runtime/local/tests/local-backend.test.ts`
+- Create: `src/runtime/backend/backend-provider.ts` (`IBackendProvider.Provision(): Promise<{ handle: EnvironmentHandle; creds: Credentials }>`, `Teardown()`)
+- Create: `src/runtime/backend/kind-stack-backend.ts` (generalize `live-loop`'s kind/helm stack; pulls pinned published images into the cluster)
+- Create: `src/runtime/backend/standing-hive-backend.ts` (point at an existing hive, e.g. `pragmatic-dev`, with creds from a secret file — never in code/logs)
+- Create: `src/runtime/backend/backend-select.ts` (`SelectBackend(env): IBackendProvider` keyed by `E2E_BACKEND`, default `kind`)
+- Create: `src/runtime/backend/tests/backend-select.test.ts`
 
 **Interfaces:**
-- Produces: an `EnvironmentHandle`-compatible endpoint the server runtime drives, from published images (GHCR + `${CI_TOKEN}`), pinned by version. Not kind, not source. `live-loop`'s kind/helm bring-up is left as-is for its own hosted-enrolment scenario.
+- Produces: `IBackendProvider` yielding an `EnvironmentHandle` + `Credentials` (Task 4 types) that the server and client runtimes drive, identically for both backends. `kind` reuses `live-loop`'s stack; `standing` reads a secret-file credential.
 
-- [ ] **Step 1: Write the failing test** `test_local_backend_starts_published_images_and_answers_operator_login`.
+- [ ] **Step 1: Write the failing unit test** `test_backend_select_returns_kind_by_default_and_standing_when_set` (selection logic only — no bring-up).
 - [ ] **Step 2: Run it, expect FAIL.**
-- [ ] **Step 3: Implement `LocalBackend`** (pull pinned images, start console + Postgres, wait-for-ready, expose endpoint, teardown).
-- [ ] **Step 4: Run the test, expect PASS** on the hive.
+- [ ] **Step 3: Implement the seam + both providers.** `kind-stack-backend` delegates to the existing live-loop stack bring-up/teardown; `standing-hive-backend` resolves base URL + reads creds from the secret file.
+- [ ] **Step 4: Run the selection unit test, expect PASS.** Then the **integration checkpoint** (see Verification note): run one end-to-end provision+operator-login on the hive under `E2E_BACKEND=kind`, and (if creds are provided) under `E2E_BACKEND=standing`.
 - [ ] **Step 5: Commit.**
 
 ## Task 8: Migrate `e2e/consoles` to the server runtime
