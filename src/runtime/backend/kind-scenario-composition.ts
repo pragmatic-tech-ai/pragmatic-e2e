@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { ClientRuntime } from '../client/client-runtime.js'
 import type { PlexusLegRunnerOptions } from '../client/plexus-leg-runner.js'
+import type { ILoopApi } from '../server/loop-api.js'
 import { LazyOwnerApi } from '../server/lazy-owner-api.js'
 import { TenantApiLoopEnvironments, type ILoopEnvironments } from '../server/loop-environments.js'
-import { AccountMinter, HttpAccountLogin, TempSecretFiles, type IAccountLogin, type IMintLog } from '../server/account-minter.js'
+import { AccountMinter, HttpAccountLogin, type IAccountMinter, TempSecretFiles, type IAccountLogin, type IMintLog } from '../server/account-minter.js'
 import { Scenario, ServerRuntimeProvisioner, type ICredentialMinter, type IClientLauncher, type IEnvironmentReach, type IEnvironmentSeeder, type IScenarioProvisioner, type ProvisionedEnvironment } from '../scenario.js'
 import type { BackendEnvironment } from './backend-provider.js'
 import type { KindStackBackend } from './kind-stack-backend.js'
@@ -46,7 +47,13 @@ export class ComposedScenario
     public constructor(
         public readonly Scenario: Scenario,
         public readonly Provisioner: IScenarioProvisioner,
-        private readonly closer: () => Promise<void>)
+        private readonly closer: () => Promise<void>,
+        /** The tenant-API environments the owner drives (security model, grants); for scenarios that configure roles live. */
+        public readonly Environments: ILoopEnvironments | undefined = undefined,
+        /** Mints further accounts (reader / ungranted) against the provisioned environment. */
+        public readonly Accounts: IAccountMinter | undefined = undefined,
+        /** The tenant owner's API session (drives deploy-token minting); absent when a test seam replaced the environments. */
+        public readonly Owner: ILoopApi | undefined = undefined)
     {
     }
 
@@ -115,6 +122,6 @@ export class KindScenarioComposition
             {
                 await backend?.Teardown()
             }
-        })
+        }, environments, accounts, owner)
     }
 }
