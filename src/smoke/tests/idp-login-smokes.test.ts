@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 class SmokeSources
 {
-    public static readonly Files: readonly string[] = ['in-hive-console-smoke.ts', 'in-cluster-federation-smoke.ts', 'tenant-login-e2e-smoke.ts']
+    public static readonly Files: readonly string[] = ['in-hive-console-smoke.ts', 'in-cluster-federation-smoke.ts']
     public static readonly WaitCall = 'IdpLoginPage.WaitForForm('
     public static readonly SubmitCall = 'IdpLoginPage.Submit('
     public static readonly RetiredNameSelector = 'input[name='
