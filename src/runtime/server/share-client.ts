@@ -70,47 +70,53 @@ export class ShareClient implements IShareClient
 
     public Share(_env: string, concept: string, id: string, subject: ShareSubjectDto, rights: string[]): Promise<ShareResultDto>
     {
-        return this.Run(connection => connection.Share({ concept, id, subject, rights }), true)
+        return this.Run(connection => connection.Share({ concept, id, subject, rights }), ShareClient.AssertApplied)
     }
 
     public Unshare(_env: string, concept: string, id: string, subject: ShareSubjectDto): Promise<UnshareResultDto>
     {
-        return this.Run(connection => connection.Unshare({ concept, id, subject }), true)
+        return this.Run(connection => connection.Unshare({ concept, id, subject }), ShareClient.AssertApplied)
     }
 
     public ListShares(_env: string, concept: string, id: string): Promise<ListSharesResultDto>
     {
-        return this.Run(connection => connection.ListShares({ concept, id }), false)
+        return this.Run(connection => connection.ListShares({ concept, id }))
     }
 
-    private async Run<T>(operation: (connection: IShareConnection) => Promise<T>, checkStatus: boolean): Promise<T>
+    private async Run<T>(operation: (connection: IShareConnection) => Promise<T>, verify?: (result: T) => void): Promise<T>
     {
-        const S = ShareClient
         const connection = await this.connect(this.runtimeWsUrl, this.token())
         try
         {
-            const result = await operation(connection)
-            if (checkStatus)
-            {
-                S.AssertApplied(result as unknown as ShareResultDto)
-            }
+            const result = await ShareClient.MapDenial(operation(connection))
+            // The status check sits outside the message-pattern mapping: a status is already classified.
+            verify?.(result)
             return result
+        }
+        finally
+        {
+            await ShareClient.CloseQuietly(connection)
+        }
+    }
+
+    /** Maps a thrown denial-looking error (transport/RBAC refusal) to AppDataDeniedError. */
+    private static async MapDenial<T>(pending: Promise<T>): Promise<T>
+    {
+        try
+        {
+            return await pending
         }
         catch (error)
         {
-            if (error instanceof Error && !(error instanceof AppDataDeniedError) && S.DeniedPattern.test(error.message))
+            if (error instanceof Error && !(error instanceof AppDataDeniedError) && ShareClient.DeniedPattern.test(error.message))
             {
                 throw new AppDataDeniedError(error.message)
             }
             throw error
         }
-        finally
-        {
-            await S.CloseQuietly(connection)
-        }
     }
 
-    private static AssertApplied(result: ShareResultDto): void
+    private static AssertApplied(result: ShareResultDto | UnshareResultDto): void
     {
         if (result.status === ShareStatus.Applied)
         {
