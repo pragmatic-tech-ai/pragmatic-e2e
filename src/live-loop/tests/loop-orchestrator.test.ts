@@ -65,6 +65,16 @@ class FakeEnvs implements ILoopEnvironments
     {
         return { roles: [], concepts: this.catalogConcepts.map(name => ({ name, package: 'p', owned: false })), securedFields: [], profiles: [] }
     }
+
+    public async AdminListTeamMembers(): Promise<never[]>
+    {
+        return []
+    }
+
+    public async AdminListSecurityChanges(): Promise<never[]>
+    {
+        return []
+    }
 }
 
 class FakeGraphs implements ILoopGraphs

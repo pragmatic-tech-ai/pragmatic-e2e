@@ -44,6 +44,8 @@ class FakeEnvs implements ILoopEnvironments
     public async AdminGetSecurityModel(): Promise<undefined> { return undefined }
     public async AdminSetSecurityModel(): Promise<void> {}
     public async AdminGetSecurityCatalog(): Promise<never> { throw new Error('unused') }
+    public async AdminListTeamMembers(): Promise<never> { throw new Error('unused') }
+    public async AdminListSecurityChanges(): Promise<never> { throw new Error('unused') }
 }
 
 class FakeReach implements IEnvironmentReach

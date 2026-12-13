@@ -1,3 +1,4 @@
+import type { SecurityChangesDto, TeamMemberDto } from '@pragmatic-tech-ai/pragmatic-protocol'
 import type { CreateAccountParams, EnvType, GrantMutationDto, PromotionResultDto, SecurityCatalogDto, SecurityModelDto, Template } from '../wire/wire-types.js'
 import { LoopApiAnswers, type ILoopApi } from './loop-api.js'
 
@@ -20,6 +21,10 @@ export interface ILoopEnvironments
     AdminGetSecurityModel(name: string): Promise<SecurityModelDto | undefined>
     AdminSetSecurityModel(name: string, securityModel: SecurityModelDto): Promise<void>
     AdminGetSecurityCatalog(name: string): Promise<SecurityCatalogDto>
+    /** A team's effective membership (synced and manual). */
+    AdminListTeamMembers(name: string, team: string): Promise<TeamMemberDto[]>
+    /** The environment's security-change audit trail, oldest first as the server keeps it. */
+    AdminListSecurityChanges(name: string): Promise<SecurityChangesDto[]>
 }
 
 /** Graph create and promote, both as the owner. */
@@ -38,6 +43,8 @@ export class TenantApiLoopEnvironments implements ILoopEnvironments
     private static readonly GrantsLeaf = 'grants'
     private static readonly SecurityModelLeaf = 'security-model'
     private static readonly SecurityCatalogLeaf = 'security-catalog'
+    private static readonly TeamMembersLeaf = 'team-members/'
+    private static readonly SecurityChangesLeaf = 'security-changes'
     private static readonly MethodGet = 'GET'
     private static readonly MethodPost = 'POST'
     private static readonly MethodPut = 'PUT'
@@ -50,6 +57,8 @@ export class TenantApiLoopEnvironments implements ILoopEnvironments
     private static readonly OpGetModel = 'security setting read'
     private static readonly OpSetModel = 'security setting write'
     private static readonly OpCatalog = 'security catalog read'
+    private static readonly OpTeamMembers = 'team members read'
+    private static readonly OpSecurityChanges = 'security changes read'
     private static readonly MissingBody = ' answered without a body'
 
     public constructor(private readonly owner: ILoopApi)
@@ -114,6 +123,29 @@ export class TenantApiLoopEnvironments implements ILoopEnvironments
             throw new Error(E.OpCatalog + E.MissingBody)
         }
         return answer.body as unknown as SecurityCatalogDto
+    }
+
+    public async AdminListTeamMembers(name: string, team: string): Promise<TeamMemberDto[]>
+    {
+        const E = TenantApiLoopEnvironments
+        const path = this.AdminPath(name, E.TeamMembersLeaf + encodeURIComponent(team))
+        const answer = LoopApiAnswers.Require(await this.owner.Call(E.MethodGet, path), E.OpTeamMembers)
+        if (answer.body === undefined)
+        {
+            throw new Error(E.OpTeamMembers + E.MissingBody)
+        }
+        return answer.body as unknown as TeamMemberDto[]
+    }
+
+    public async AdminListSecurityChanges(name: string): Promise<SecurityChangesDto[]>
+    {
+        const E = TenantApiLoopEnvironments
+        const answer = LoopApiAnswers.Require(await this.owner.Call(E.MethodGet, this.AdminPath(name, E.SecurityChangesLeaf)), E.OpSecurityChanges)
+        if (answer.body === undefined)
+        {
+            throw new Error(E.OpSecurityChanges + E.MissingBody)
+        }
+        return answer.body as unknown as SecurityChangesDto[]
     }
 
     private AdminPath(name: string, leaf: string): string
