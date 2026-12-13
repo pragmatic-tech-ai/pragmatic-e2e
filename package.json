@@ -28,7 +28,6 @@
     "@pragmatic-tech-ai/pragmatic-configuration": "^0.44.0",
     "@pragmatic-tech-ai/pragmatic-customer-api-contract": "^0.44.0",
     "@pragmatic-tech-ai/pragmatic-entitlements-contract": "^0.44.0",
-    "@pragmatic-tech-ai/pragmatic-env-cluster": "^0.44.0",
     "@pragmatic-tech-ai/pragmatic-graph": "^0.7.0",
     "@pragmatic-tech-ai/pragmatic-identity": "^0.44.0",
     "@pragmatic-tech-ai/pragmatic-identity-realm": "^0.44.0",
