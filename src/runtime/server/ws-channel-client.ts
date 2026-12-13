@@ -61,10 +61,12 @@ export class WsChannelClient
     private static readonly ActionKey = 'action'
     private static readonly DefaultTimeoutMs = 30_000
     private static readonly NotOpenPrefix = 'ws channel is not open: '
+    private static readonly InFlightPrefix = 'ws channel already has a request in flight for: '
+    private static readonly ClosedPrefix = 'ws channel closed while waiting for: '
     private static readonly TimedOutPrefix = 'ws channel request timed out: '
 
     private socket: IWsSocket | undefined
-    private readonly waiters = new Map<string, (reply: Record<string, unknown>) => void>()
+    private readonly waiters = new Map<string, { resolve: (reply: Record<string, unknown>) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
     public constructor(
         private readonly url: string,
@@ -81,7 +83,7 @@ export class WsChannelClient
         this.socket = socket
     }
 
-    /** Sends the action-keyed message and resolves with the first reply whose action matches. */
+    /** Sends the action-keyed message and resolves with the first reply whose action matches. One request per action may be in flight; a second concurrent one is rejected. */
     public Request(action: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>>
     {
         const C = WsChannelClient
@@ -90,6 +92,10 @@ export class WsChannelClient
         {
             return Promise.reject(new Error(C.NotOpenPrefix + action))
         }
+        if (this.waiters.has(action))
+        {
+            return Promise.reject(new Error(C.InFlightPrefix + action))
+        }
         return new Promise((resolve, reject) =>
         {
             const timer = setTimeout(() =>
@@ -97,19 +103,22 @@ export class WsChannelClient
                 this.waiters.delete(action)
                 reject(new Error(C.TimedOutPrefix + action))
             }, this.timeoutMs)
-            this.waiters.set(action, reply =>
-            {
-                clearTimeout(timer)
-                resolve(reply)
-            })
+            this.waiters.set(action, { resolve, reject, timer })
             socket.Send(JSON.stringify({ [C.ActionKey]: action, ...payload }))
         })
     }
 
+    /** Closes the socket and rejects every pending request (clearing its timer). */
     public Close(): void
     {
         this.socket?.Close()
         this.socket = undefined
+        for (const [action, waiter] of this.waiters)
+        {
+            clearTimeout(waiter.timer)
+            waiter.reject(new Error(WsChannelClient.ClosedPrefix + action))
+        }
+        this.waiters.clear()
     }
 
     private Dispatch(data: string): void
@@ -137,7 +146,8 @@ export class WsChannelClient
         if (waiter !== undefined)
         {
             this.waiters.delete(action)
-            waiter(reply)
+            clearTimeout(waiter.timer)
+            waiter.resolve(reply)
         }
     }
 }

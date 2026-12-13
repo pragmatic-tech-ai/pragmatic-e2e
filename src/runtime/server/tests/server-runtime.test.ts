@@ -290,9 +290,73 @@ test('WsChannelClient.Request times out when no reply with that action arrives',
     await assert.rejects(client.Request('ping'), /timed out/)
 })
 
-test('src/runtime/server imports nothing from pragmatic-tenant-plane', () =>
+class ServerSources
 {
-    const dir = join(dirname(fileURLToPath(import.meta.url)), '..')
-    const offenders = readdirSync(dir).filter(f => f.endsWith('.ts')).filter(f => readFileSync(join(dir, f), 'utf8').includes('pragmatic-tenant-plane'))
-    assert.deepEqual(offenders, [])
+    private static readonly TestsDir = 'tests'
+    private static readonly ImportPattern = /from\s+['"][^'"]*tenant-plane[^'"]*['"]|import\s*\(\s*['"][^'"]*tenant-plane/
+
+    public static Files(dir: string): string[]
+    {
+        const S = ServerSources
+        return readdirSync(dir, { withFileTypes: true }).flatMap(e =>
+            e.isDirectory() ? (e.name === S.TestsDir ? [] : S.Files(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : [])
+    }
+
+    public static Offenders(dir: string): string[]
+    {
+        return ServerSources.Files(dir).filter(f => ServerSources.ImportPattern.test(readFileSync(f, 'utf8')))
+    }
+}
+
+test('src/runtime/server imports nothing from the tenant-plane package (recursive, real imports only)', () =>
+{
+    assert.deepEqual(ServerSources.Offenders(join(dirname(fileURLToPath(import.meta.url)), '..')), [])
+    assert.ok(ServerSources.Files(join(dirname(fileURLToPath(import.meta.url)), '..')).length >= 7)
+})
+
+test('WsChannelClient rejects a concurrent same-action request; Close rejects pending ones and clears timers', async () =>
+{
+    const socket = new FakeSocket()
+    const client = new WsChannelClient('ws://b/ws', () => socket, 60_000)
+    await client.Open()
+    const first = client.Request('ping')
+    await assert.rejects(client.Request('ping'), /already has a request in flight for: ping/)
+    const closed = assert.rejects(first, /closed while waiting for: ping/)
+    client.Close()
+    await closed
+    assert.equal(socket.closed, true)
+})
+
+test('TenantOwner twice throws instead of leaking the first session', () =>
+{
+    const runtime = new ServerRuntime('http://x', { ownerOpener: new FakeOpener(new FakeOwnerSession(() => ({ status: 200, body: {} }))) })
+    runtime.TenantOwner({ email: 'a', password: 'b' })
+    assert.throws(() => runtime.TenantOwner({ email: 'a', password: 'b' }), /already called/)
+})
+
+test('TenantOwner credentials origin overrides the base URL', async () =>
+{
+    const opener = new FakeOpener(new FakeOwnerSession(() => ({ status: 200, body: {} })))
+    const runtime = new ServerRuntime('http://base', { ownerOpener: opener })
+    await runtime.TenantOwner({ email: 'a', password: 'b', origin: 'http://tenant.lvh.me' }).Call('GET', '/x')
+    assert.equal(opener.opened[0]!.origin, 'http://tenant.lvh.me')
+})
+
+test('WsChannel maps http to ws and https to wss', () =>
+{
+    const urls: string[] = []
+    const factory = (u: string): IWsSocket => { urls.push(u); return new FakeSocket() }
+    void new ServerRuntime('http://h:1', { wsFactory: factory }).WsChannel('/a').Open()
+    void new ServerRuntime('https://h', { wsFactory: factory }).WsChannel('/b').Open()
+    assert.deepEqual(urls, ['ws://h:1/a', 'wss://h/b'])
+})
+
+test('AdminSetSecurityModel succeeds on 2xx; AdminGetSecurityCatalog fails when the body is missing', async () =>
+{
+    const session = new FakeOwnerSession(method => method === 'PUT' ? { status: 200, body: {} } : { status: 200, body: undefined })
+    const runtime = new ServerRuntime('http://x', { ownerOpener: new FakeOpener(session) })
+    runtime.TenantOwner({ email: 'a', password: 'b' })
+    const envs = runtime.Environments()
+    await envs.AdminSetSecurityModel('e', { businessUnits: [], users: [], teams: [], roleAssignments: [], profileAssignments: [], roleOverrides: [], profileOverrides: [] })
+    await assert.rejects(envs.AdminGetSecurityCatalog('e'), /security catalog read answered without a body/)
 })

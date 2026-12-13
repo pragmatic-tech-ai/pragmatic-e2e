@@ -28,6 +28,7 @@ export class ServerRuntime
 {
     private static readonly HttpPrefix = /^http/
     private static readonly WsScheme = 'ws'
+    private static readonly OwnerAlreadySetMessage = 'TenantOwner(credentials) was already called on this runtime; use a new ServerRuntime for another owner'
     private static readonly NoOwnerMessage = 'call TenantOwner(credentials) before Environments() or Graphs()'
 
     private readonly ownerOpener: IOwnerSessionOpener
@@ -46,6 +47,10 @@ export class ServerRuntime
     /** The tenant owner's API (signed in lazily on first call); remembered for Environments() and Graphs(). */
     public TenantOwner(credentials: TenantOwnerCredentials): ILoopApi
     {
+        if (this.owner !== undefined)
+        {
+            throw new Error(ServerRuntime.OwnerAlreadySetMessage)
+        }
         this.owner = new LazyOwnerApi(credentials.origin ?? this.baseUrl, credentials.email, credentials.password, this.ownerOpener)
         return this.owner
     }
