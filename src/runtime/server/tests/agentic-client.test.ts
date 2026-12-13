@@ -80,3 +80,63 @@ test('Invoke surfaces a refusal (403) as an error carrying the status, never the
     const client = new AgenticClient({ platform: FakeConsole.Base }, FakeConsole.Bearer, refuse)
     await assert.rejects(() => client.Invoke('platform', 'a.b.c'), (e: Error) => /403/.test(e.message) && /automation_forbidden/.test(e.message) && !e.message.includes(FakeConsole.Bearer))
 })
+
+class CatalogueFetch
+{
+    public catalogueCalls = 0
+
+    public constructor(private readonly catalogue: () => Response, private readonly action: () => Response)
+    {
+    }
+
+    public readonly Fetch = async (url: string | URL | Request): Promise<Response> =>
+    {
+        if (String(url).endsWith('/actions'))
+        {
+            this.catalogueCalls++
+            return this.catalogue()
+        }
+        return this.action()
+    }
+}
+
+class Catalogues
+{
+    public static Good(): Response
+    {
+        return new Response(JSON.stringify({ actions: [{ action: 'a.b.c', method: 'POST', pattern: '/x' }, { action: 'bad.entry.x' }] }), { status: 200 })
+    }
+}
+
+test('a non-2xx answer with an empty body throws with the status only', async () =>
+{
+    const f = new CatalogueFetch(Catalogues.Good, () => new Response('', { status: 500 }))
+    const client = new AgenticClient({ platform: FakeConsole.Base }, FakeConsole.Bearer, f.Fetch)
+    await assert.rejects(() => client.Invoke('platform', 'a.b.c'), (e: Error) => e.message === 'a.b.c failed: status 500')
+})
+
+test('a 202 without an approval is rejected as malformed', async () =>
+{
+    const f = new CatalogueFetch(Catalogues.Good, () => new Response('{}', { status: 202 }))
+    const client = new AgenticClient({ platform: FakeConsole.Base }, FakeConsole.Bearer, f.Fetch)
+    await assert.rejects(() => client.Invoke('platform', 'a.b.c'), /queued answer without an approval/)
+})
+
+test('a failed catalogue load is not cached (next call retries) and malformed entries are skipped', async () =>
+{
+    let first = true
+    const f = new CatalogueFetch(() =>
+    {
+        if (first)
+        {
+            first = false
+            return new Response('', { status: 503 })
+        }
+        return Catalogues.Good()
+    }, () => new Response('{}', { status: 200 }))
+    const client = new AgenticClient({ platform: FakeConsole.Base }, FakeConsole.Bearer, f.Fetch)
+    await assert.rejects(() => client.Invoke('platform', 'a.b.c'), /catalogue failed: status 503/)
+    assert.equal((await client.Invoke('platform', 'a.b.c')).status, 'executed')
+    await assert.rejects(() => client.Invoke('platform', 'bad.entry.x'), /unknown action/)
+    assert.equal(f.catalogueCalls, 2)
+})

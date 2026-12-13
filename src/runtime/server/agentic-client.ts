@@ -105,6 +105,7 @@ export class AgenticClient
         {
             loaded = this.LoadCatalogue(base)
             this.catalogues.set(console, loaded)
+            loaded.catch(() => this.catalogues.delete(console))
         }
         return loaded
     }
@@ -114,12 +115,13 @@ export class AgenticClient
         const A = AgenticClient
         const response = await this.fetchFn(base + A.CataloguePath, { method: A.MethodGet, headers: { [A.AuthorizationHeader]: A.BearerPrefix + this.bearer } })
         const parsed = OperatorApiClient.ParseObject(await response.text())
-        if (response.status !== A.StatusOkFloor)
+        if (response.status < A.StatusOkFloor || response.status >= A.StatusOkCeiling)
         {
             throw new Error(A.CatalogueFailedMessage + String(response.status))
         }
         const entries = (parsed?.[A.ActionsField] ?? []) as Record<string, unknown>[]
-        return new Map(entries.map(e => [String(e[A.ActionField]), { method: String(e[A.MethodField]), pattern: String(e[A.PatternField]) }]))
+        const valid = entries.filter(e => typeof e[A.ActionField] === 'string' && typeof e[A.MethodField] === 'string' && typeof e[A.PatternField] === 'string')
+        return new Map(valid.map(e => [e[A.ActionField] as string, { method: e[A.MethodField] as string, pattern: e[A.PatternField] as string }]))
     }
 
     /** Substitutes each `:name` path segment from `params`. */
