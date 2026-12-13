@@ -106,7 +106,7 @@ export class Sp1AppBuilder
     }
 
     /** Runs the architecture project's base generators so the project carries a pristine app root the UI generator can wire. */
-    private static async Scaffold(project: IStorage, manifest: ProjectManifest, source: IPackageSource): Promise<void>
+    public static async Scaffold(project: IStorage, manifest: ProjectManifest, source: IPackageSource): Promise<void>
     {
         const generators: readonly IProjectContentGenerator[] = [
             new DtoGenerator(),

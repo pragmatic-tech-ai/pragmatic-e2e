@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { TeamMemberOrigin } from '@pragmatic-tech-ai/pragmatic-protocol'
+import { ShareSubjectKind, TeamMemberOrigin } from '@pragmatic-tech-ai/pragmatic-protocol'
+import { PrivilegeAction } from '@pragmatic-tech-ai/pragmatic-identity'
 import { Evidence, EvidenceFilter } from '../../../journey/evidence.js'
 import { EnvironmentSetupLeg } from '../../../journey/legs/environment-setup-leg.js'
 import { NodeProcessRunner } from '../../../journey/live/process-runner.js'
@@ -15,11 +16,14 @@ import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runne
 import { AccountKind } from '../../../runtime/server/account-minter.js'
 import { AppDataClient, AppDataDeniedError } from '../../../runtime/server/app-data-client.js'
 import { ConnectorSecretClient } from '../../../runtime/server/connector-secret-client.js'
+import { ShareClient } from '../../../runtime/server/share-client.js'
 import { DeployClient } from '../../../runtime/server/deploy-client.js'
 import { StackLoopGraphs } from '../../../runtime/server/loop-environments.js'
 import { SyncedGroupClient } from '../../../runtime/server/synced-group-client.js'
 import { UpgradeClient } from '../../../runtime/server/upgrade-client.js'
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
+import { CapstoneAppBuilder } from '../capstone-app-builder.js'
+import { CapstoneSecurityPlan } from '../capstone-security-plan.js'
 import { SecurityCapstonePlan } from '../security-capstone-plan.js'
 import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
 
@@ -33,10 +37,12 @@ import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
  * connector credential set and non-secret status (`ConnectorSecretClient`), role overrides surviving a second-version
  * deploy (`UpgradeClient`), and a dev-environment graph promoted into the runtime environment by the owner (`StackLoopGraphs`).
  *
- * Dropped with a named note (the generated sp1 app and the two-runtime seam cannot reach them, so they are not faked):
- * DROPPED-secured-fields (the sp1 concept declares no secured field or field profile, so the catalog carries none),
- * DROPPED-sharing and DROPPED-hidden-edges (record sharing and edge-visibility are exercised through relationship data the
- * AppDataClient CRUD seam does not write; the sp1 model has a single concept with no edges).
+ * The deployed app is the richer `CapstoneAppBuilder` fixture (the sp1 task plus person with a secured salary, an owned
+ * project and a reified assignment edge), shaped by `CapstoneSecurityPlan`. It also asserts: a secured field the owner sees
+ * and the reader does not (`Compensation` profile held by the owner only), a hidden edge (an edge is visible only when both
+ * endpoints are, and the project is invisible to the reader), and per-row sharing (`ShareClient` share, then unshare, of the
+ * owned project). A record the caller may not see is filtered out of a read rather than refused, so "denied" for a read is
+ * asserted as "the marker is absent" (a thrown AppDataDeniedError counts as absent too).
  */
 class SecurityCapstone
 {
@@ -51,6 +57,24 @@ class SecurityCapstone
     private static readonly SecretBytes = 16
     private static readonly SecretEncoding = 'hex'
     private static readonly RowTitle = 'security capstone row'
+    private static readonly PersonName = 'capstone person'
+    private static readonly SalaryValue = 7654321
+    private static readonly ProjectName = 'capstone shared project'
+    private static readonly EdgeRole = 'capstone-edge-role'
+    private static readonly ReadPersons = 'MATCH (n:person) RETURN n.name, n.salary'
+    private static readonly ReadPersonNames = 'MATCH (n:person) RETURN n.name'
+    private static readonly ReadEdges = 'MATCH (n:assignment) RETURN n.role'
+    private static readonly ReadProjects = 'MATCH (n:project) RETURN n.name'
+    private static readonly SalaryOwnerBlind = 'owner must see the secured salary'
+    private static readonly SalaryReaderSees = 'reader must not see the secured salary'
+    private static readonly PersonReaderBlind = 'reader must still read the unsecured person row'
+    private static readonly EdgeOwnerBlind = 'owner must see the assignment edge'
+    private static readonly EdgeReaderSees = 'reader must not see the edge while the project is hidden'
+    private static readonly ProjectOwnerBlind = 'owner must see the project'
+    private static readonly ProjectReaderSeesEarly = 'reader must not see an unshared project'
+    private static readonly ProjectNotShared = 'reader must see the project after the owner shares it'
+    private static readonly ProjectStillShared = 'reader must lose the project after the owner unshares it'
+    private static readonly ShareNotListed = 'the share did not list the reader as a grantee'
     private static readonly ReadAll = 'MATCH (n:task) RETURN n.title'
     private static readonly MissingEnvironments = 'the composition exposes no environments/accounts/owner for live security configuration'
     private static readonly NoSecurityChange = 'deploy recorded no security change for the app'
@@ -90,7 +114,7 @@ class SecurityCapstone
             {
                 throw new Error(C.MissingEnvironments)
             }
-            built = await Sp1AppBuilder.Build()
+            built = await CapstoneAppBuilder.Build()
             const params = built.DeployParams()
             const spec = { Name: EnvironmentSetupLeg.Environment, Template: Template.RuntimePostgres, Type: EnvType.Runtime }
             await composed.Scenario.Run(spec, async (_session, provisioned) =>
@@ -111,7 +135,7 @@ class SecurityCapstone
                 const ungranted = await accounts.Mint(env, handle.EnvironmentId, handle.AppUrl, AccountKind.Ungranted)
                 const catalog = await environments.AdminGetSecurityCatalog(env)
                 const current = await environments.AdminGetSecurityModel(env)
-                await environments.AdminSetSecurityModel(env, SecurityCapstonePlan.Build(current, catalog, Sp1AppBuilder.Concept, {
+                await environments.AdminSetSecurityModel(env, CapstoneSecurityPlan.Build(current, catalog, {
                     Owner: owner.AccountPrincipalId,
                     Reader: reader.PrincipalId,
                     ManualMember: manual.PrincipalId,
@@ -151,7 +175,13 @@ class SecurityCapstone
                 assert.ok(before.every(o => outcome.RoleOverrides.some(a => a.role === o.role && a.concept === o.concept && a.action === o.action && a.level === o.level)), C.OverrideLost)
                 assert.ok(C.Holds(await manualData.Read(env, C.ReadAll)), C.UpgradeReadLost)
 
-                // 7. A dev environment's creator (the owner) promotes its graph into the runtime environment.
+                // 7. Secured field, hidden edge and per-row sharing against the richer fixture.
+                const readerData = AppDataClient.FromTokenFile(handle.RuntimeWsUrl, reader.TokenFile)
+                await C.AssertSecuredField(env, ownerData, readerData)
+                const projectId = await C.AssertHiddenEdge(env, ownerData, readerData)
+                await C.AssertSharing(env, ownerData, readerData, ShareClient.FromTokenFile(handle.RuntimeWsUrl, owner.AccountTokenFile), projectId, reader.PrincipalId)
+
+                // 8. A dev environment's creator (the owner) promotes its graph into the runtime environment.
                 const graphs = new StackLoopGraphs(ownerApi)
                 await environments.Create(C.DevEnvName, Template.DevBlank, EnvType.Development)
                 try
@@ -174,6 +204,65 @@ class SecurityCapstone
                 rmSync(folder, { recursive: true, force: true })
             }
         }
+    }
+
+    /** The owner sees a person's secured salary; the reader sees the person but not the salary. */
+    private static async AssertSecuredField(env: string, ownerData: AppDataClient, readerData: AppDataClient): Promise<void>
+    {
+        const C = SecurityCapstone
+        const fields = { [CapstoneAppBuilder.NameField]: C.PersonName, [CapstoneAppBuilder.SalaryField]: C.SalaryValue }
+        await ownerData.Create(env, CapstoneAppBuilder.PersonConcept, fields)
+        assert.ok(C.Mentions(await ownerData.Read(env, C.ReadPersons), String(C.SalaryValue)), C.SalaryOwnerBlind)
+        assert.ok(C.Mentions(await readerData.Read(env, C.ReadPersonNames), C.PersonName), C.PersonReaderBlind)
+        assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadPersons), String(C.SalaryValue), true)), C.SalaryReaderSees)
+    }
+
+    /** The owner links a person to a project; the reader cannot see the edge (the project endpoint is hidden). Returns the project id. */
+    private static async AssertHiddenEdge(env: string, ownerData: AppDataClient, readerData: AppDataClient): Promise<string>
+    {
+        const C = SecurityCapstone
+        const personId = await ownerData.Create(env, CapstoneAppBuilder.PersonConcept, { [CapstoneAppBuilder.NameField]: C.PersonName })
+        const projectId = await ownerData.Create(env, CapstoneAppBuilder.ProjectConcept, { [CapstoneAppBuilder.NameField]: C.ProjectName })
+        await ownerData.Create(env, CapstoneAppBuilder.AssignmentConcept, { [CapstoneAppBuilder.FromField]: personId, [CapstoneAppBuilder.ToField]: projectId, [CapstoneAppBuilder.RoleField]: C.EdgeRole })
+        assert.ok(C.Mentions(await ownerData.Read(env, C.ReadEdges), C.EdgeRole), C.EdgeOwnerBlind)
+        assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false)), C.EdgeReaderSees)
+        return projectId
+    }
+
+    /** The reader cannot see the owned project until the owner shares that row; unsharing hides it again. */
+    private static async AssertSharing(env: string, ownerData: AppDataClient, readerData: AppDataClient, shares: ShareClient, projectId: string, readerPrincipal: string): Promise<void>
+    {
+        const C = SecurityCapstone
+        const subject = { kind: ShareSubjectKind.Principal, id: readerPrincipal }
+        assert.ok(C.Mentions(await ownerData.Read(env, C.ReadProjects), C.ProjectName), C.ProjectOwnerBlind)
+        assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false)), C.ProjectReaderSeesEarly)
+        await shares.Share(env, CapstoneAppBuilder.ProjectConcept, projectId, subject, [PrivilegeAction.Read])
+        assert.ok((await shares.ListShares(env, CapstoneAppBuilder.ProjectConcept, projectId)).grants.some(g => g.subject.id === readerPrincipal), C.ShareNotListed)
+        assert.ok(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false), C.ProjectNotShared)
+        await shares.Unshare(env, CapstoneAppBuilder.ProjectConcept, projectId, subject)
+        assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false)), C.ProjectStillShared)
+    }
+
+    /** True when the read yields the marker. A denial counts as not revealed; so does any error when the field itself is secured (nonexistent to the caller). */
+    private static async Reveals(read: () => Promise<{ rows: unknown[][] }>, marker: string, anyError: boolean): Promise<boolean>
+    {
+        try
+        {
+            return SecurityCapstone.Mentions(await read(), marker)
+        }
+        catch (error)
+        {
+            if (error instanceof AppDataDeniedError || anyError)
+            {
+                return false
+            }
+            throw error
+        }
+    }
+
+    private static Mentions(data: { rows: unknown[][] }, marker: string): boolean
+    {
+        return JSON.stringify(data.rows).includes(marker)
     }
 
     /** Retries a call that fails while the dev environment is still provisioning, until the readiness window closes; the last error is kept. */
