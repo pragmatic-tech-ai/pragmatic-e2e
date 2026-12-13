@@ -11,7 +11,6 @@ class TenantPlaneImportScan
     public static readonly Utf8 = 'utf8'
     public static readonly TsSuffix = '.ts'
     public static readonly GuardSuffix = 'no-tenant-plane-import.test.ts'
-    public static readonly SkipReason = 'un-skip at Task 10 cutover: consoles/capstones/smoke still import tenant-plane until the cutover removes the last one'
 
     public static Offenders(dir: string = TenantPlaneImportScan.SrcRoot): string[]
     {
