@@ -2,7 +2,6 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { dirname, join } from 'node:path'
-import { EnvironmentWorkloadFactory, K8sManifestBuilder, NetPortProbe, PortAllocator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { type IExecFile, NodeExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import type { LiveLoopStackDescriptor } from './live-loop-stack.js'
 import type { ILoopComposition, ILoopDatabase, ILoopReach } from './loop-orchestrator.js'
@@ -10,6 +9,8 @@ import { LoopApiAnswers, type ILoopApi } from '../runtime/server/loop-api.js'
 import { LazyOwnerApi } from '../runtime/server/lazy-owner-api.js'
 import { StackLoopGraphs, TenantApiLoopEnvironments, type ILoopEnvironments, type ILoopGraphs } from '../runtime/server/loop-environments.js'
 import { ProcessTree } from './process-tree.js'
+import { ResourceNames } from '../runtime/k8s/resource-names.js'
+import { FreePortFinder } from '../runtime/k8s/free-port-finder.js'
 
 export { LoopApiAnswers, LazyOwnerApi, StackLoopGraphs, TenantApiLoopEnvironments }
 export type { ILoopApi }
@@ -43,11 +44,11 @@ export class KubectlLoopDatabase implements ILoopDatabase
     public async Exec(env: string, sql: string): Promise<number>
     {
         const D = KubectlLoopDatabase
-        const pod = K8sManifestBuilder.DatabaseOf(env) + D.PodOrdinalSuffix
+        const pod = ResourceNames.DatabaseOf(env) + D.PodOrdinalSuffix
         let stdout: string
         try
         {
-            stdout = (await this.exec.Run(D.Kubectl, [D.ContextFlag, this.kubeContext, D.NamespaceFlag, K8sManifestBuilder.NamespaceOf(env), D.ExecVerb, pod, D.ArgsSeparator, D.Shell, D.ShellCommandFlag, D.PsqlScript, D.ScriptName, sql])).stdout
+            stdout = (await this.exec.Run(D.Kubectl, [D.ContextFlag, this.kubeContext, D.NamespaceFlag, ResourceNames.NamespaceOf(env), D.ExecVerb, pod, D.ArgsSeparator, D.Shell, D.ShellCommandFlag, D.PsqlScript, D.ScriptName, sql])).stdout
         }
         catch (err)
         {
@@ -116,9 +117,9 @@ export class PortForwardLoopReach implements ILoopReach
         }
         // A record whose forward no longer answers is stale: stop whatever is left of it before opening a new one.
         await this.Close(envName)
-        const port = await new PortAllocator(R.PortFloor, new NetPortProbe()).Allocate([])
-        const child = spawn(R.Kubectl, [R.ContextFlag, this.kubeContext, R.NamespaceFlag, K8sManifestBuilder.NamespaceOf(envName), R.PortForwardVerb,
-            R.ServicePrefix + K8sManifestBuilder.ServerDeploymentOf(envName), String(port) + R.PortSep + String(EnvironmentWorkloadFactory.ServerPort), R.AddressFlag, R.Loopback],
+        const port = await new FreePortFinder(R.PortFloor).Allocate()
+        const child = spawn(R.Kubectl, [R.ContextFlag, this.kubeContext, R.NamespaceFlag, ResourceNames.NamespaceOf(envName), R.PortForwardVerb,
+            R.ServicePrefix + ResourceNames.ServerDeploymentOf(envName), String(port) + R.PortSep + String(ResourceNames.ServerPort), R.AddressFlag, R.Loopback],
             { detached: true, stdio: 'ignore', windowsHide: true })
         let spawnError: Error | undefined
         child.once(R.ErrorEvent, err => { spawnError = err })

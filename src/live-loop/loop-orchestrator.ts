@@ -16,7 +16,6 @@
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BundleBuilder } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { EnvStatus, EnvType, Template } from '../runtime/wire/wire-types.js'
 import type { ILoopEnvironments, ILoopGraphs, LoopEnvironment } from '../runtime/server/loop-environments.js'
 import { RuntimeReaderSecurity } from '../../repos/pragmatic-platform-admin/src/runtime-reader-security.js'
@@ -152,6 +151,7 @@ export class LoopOrchestrator
     private static readonly ViewerRole = 'Viewer'
     private static readonly RealmKind = 'Realm'
     private static readonly ReaderPrincipal = 'loop-reader'
+    private static readonly AdminPrincipalId = 'admin'
     private static readonly ReaderEmail = 'r@t.io'
     private static readonly UngrantedPrincipal = 'loop-ungranted'
     private static readonly UngrantedEmail = 'u@t.io'
@@ -295,7 +295,7 @@ export class LoopOrchestrator
         const catalog = await this.envs.AdminGetSecurityCatalog(name)
         const current = await this.envs.AdminGetSecurityModel(name)
         const concepts = catalog.concepts.map(c => c.name)
-        await this.envs.AdminSetSecurityModel(name, RuntimeReaderSecurity.Secured(current, BundleBuilder.AdminPrincipalId, [LoopOrchestrator.ReaderPrincipal], concepts))
+        await this.envs.AdminSetSecurityModel(name, RuntimeReaderSecurity.Secured(current, LoopOrchestrator.AdminPrincipalId, [LoopOrchestrator.ReaderPrincipal], concepts))
     }
 
     /** Runs the SQL against the runtime env's provisioned Postgres. The statement text is never logged. */
