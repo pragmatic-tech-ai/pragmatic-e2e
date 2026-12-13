@@ -1,0 +1,74 @@
+import { readFileSync } from 'node:fs'
+import { ServerRuntime, type TenantOwnerCredentials } from '../../runtime/server/server-runtime.js'
+
+/** The env-var names the black-box console suite is pointed at a running backend by; secrets are only ever FILE paths. */
+export class ConsoleTargetEnv
+{
+    public static readonly PlatformUrl = 'E2E_CONSOLES_PLATFORM_URL'
+    public static readonly OperatorEmail = 'E2E_CONSOLES_OPERATOR_EMAIL'
+    public static readonly OperatorPasswordFile = 'E2E_CONSOLES_OPERATOR_PASSWORD_FILE'
+    public static readonly TenantId = 'E2E_CONSOLES_TENANT_ID'
+    public static readonly TenantUrl = 'E2E_CONSOLES_TENANT_URL'
+    public static readonly OwnerEmail = 'E2E_CONSOLES_OWNER_EMAIL'
+    public static readonly OwnerPasswordFile = 'E2E_CONSOLES_OWNER_PASSWORD_FILE'
+    public static readonly OtherEmail = 'E2E_CONSOLES_OTHER_EMAIL'
+    public static readonly OtherPasswordFile = 'E2E_CONSOLES_OTHER_PASSWORD_FILE'
+    public static readonly OtherTenantUrl = 'E2E_CONSOLES_OTHER_TENANT_URL'
+}
+
+/** Where the console suite finds its backend; read from the environment, never constructing a console in-process. */
+export class ConsoleTarget
+{
+    private static readonly NotConfiguredPrefix = 'console e2e backend not configured; set '
+    private static readonly Utf8 = 'utf8'
+    private static readonly ListSeparator = ', '
+
+    public constructor(private readonly env: NodeJS.ProcessEnv = process.env)
+    {
+    }
+
+    /** The names of the required variables that are unset (empty when `names` are all present). */
+    public Missing(names: readonly string[]): string[]
+    {
+        return names.filter(n => (this.env[n]?.trim() ?? '') === '')
+    }
+
+    /** A `test` skip reason, or false when every variable in `names` is set. */
+    public SkipUnless(names: readonly string[]): string | false
+    {
+        const missing = this.Missing(names)
+        return missing.length === 0 ? false : ConsoleTarget.NotConfiguredPrefix + missing.join(ConsoleTarget.ListSeparator)
+    }
+
+    public Value(name: string): string
+    {
+        return this.env[name]?.trim() ?? ''
+    }
+
+    /** The secret held in the FILE named by the variable. */
+    public Secret(fileVar: string): string
+    {
+        return readFileSync(this.Value(fileVar), ConsoleTarget.Utf8).trim()
+    }
+
+    public Platform(): ServerRuntime
+    {
+        return new ServerRuntime(this.Value(ConsoleTargetEnv.PlatformUrl))
+    }
+
+    /** An operator-signed-in platform API. */
+    public async Operator(): Promise<ReturnType<ServerRuntime['Operator']>>
+    {
+        const operator = this.Platform().Operator()
+        await operator.Login(this.Value(ConsoleTargetEnv.OperatorEmail), this.Secret(ConsoleTargetEnv.OperatorPasswordFile))
+        return operator
+    }
+
+    /** A tenant console runtime whose owner is the given principal (signed in lazily on its first call). */
+    public TenantRuntime(url: string, emailVar: string, passwordFileVar: string): { Runtime: ServerRuntime; Api: ReturnType<ServerRuntime['TenantOwner']> }
+    {
+        const runtime = new ServerRuntime(url)
+        const credentials: TenantOwnerCredentials = { email: this.Value(emailVar), password: this.Secret(passwordFileVar) }
+        return { Runtime: runtime, Api: runtime.TenantOwner(credentials) }
+    }
+}
