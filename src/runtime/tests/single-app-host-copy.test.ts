@@ -45,7 +45,7 @@ class AppHostCopies
 
 describe('single pragmatic-app-host copy', () =>
 {
-    it('test_single_app_host_copy', { skip: AppHostCopies.SkipReason }, () =>
+    it('test_single_app_host_copy', () =>
     {
         assert.equal(AppHostCopies.Find().length, 1)
     })
