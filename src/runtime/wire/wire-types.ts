@@ -208,6 +208,20 @@ export interface GrantMutationDto
     resourcePath?: string[]
 }
 
+/** The body of the connector-secret set (PUT .../admin/connector-credentials): the connector's secret reference and the secret. */
+export interface SetConnectorCredentialsParams
+{
+    connectorId: string
+    credentials: string
+}
+
+/** The non-secret read-back of a connector's credentials: which connector, and whether a secret is stored. Never the secret. */
+export interface ConnectorCredentialsStatusDto
+{
+    connectorId: string
+    configured: boolean
+}
+
 export interface TokenIssuedDto
 {
     tokenRef: string
