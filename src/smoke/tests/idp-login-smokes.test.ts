@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url'
 
 class SmokeSources
 {
-    public static readonly Files: readonly string[] = ['in-hive-console-smoke.ts', 'in-cluster-federation-smoke.ts']
+    // in-hive-console-smoke was migrated to probe-only; its browser IdP sign-in moved to a Task-10 client-runtime
+    // named-skip, so it no longer drives IdpLoginPage. in-cluster-federation keeps the SSO browser login.
+    public static readonly Files: readonly string[] = ['in-cluster-federation-smoke.ts']
     public static readonly WaitCall = 'IdpLoginPage.WaitForForm('
     public static readonly SubmitCall = 'IdpLoginPage.Submit('
     public static readonly RetiredNameSelector = 'input[name='
