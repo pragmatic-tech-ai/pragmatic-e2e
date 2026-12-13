@@ -22,6 +22,10 @@ export class ConsoleTargetEnv
     public static readonly AgentChannelUrl = 'E2E_CONSOLES_AGENT_CHANNEL_URL'
     public static readonly RolloutHiveId = 'E2E_CONSOLES_ROLLOUT_HIVE_ID'
     public static readonly RolloutHiveTokenFile = 'E2E_CONSOLES_ROLLOUT_HIVE_TOKEN_FILE'
+    /** A desktop bearer (a realm access token minted by a real desktop sign-in) for the owner of TenantId / of the disposable tenant, held in a FILE; and a running Development environment of TenantId the desktop relay may target. */
+    public static readonly DesktopTokenFile = 'E2E_CONSOLES_DESKTOP_TOKEN_FILE'
+    public static readonly DisposableDesktopTokenFile = 'E2E_CONSOLES_DISPOSABLE_DESKTOP_TOKEN_FILE'
+    public static readonly DesktopRelayEnvironment = 'E2E_CONSOLES_DESKTOP_RELAY_ENVIRONMENT'
     /** A version already published to the platform's release channel, which the suite gates to TenantId and adopts. */
     public static readonly RolloutVersion = 'E2E_CONSOLES_ROLLOUT_VERSION'
 }
