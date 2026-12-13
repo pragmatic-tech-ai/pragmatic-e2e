@@ -19,8 +19,9 @@
 # staff sign-in down pages the owner. The journey step itself is report-only. A cancelled run kills the journey step
 # (its EXIT trap still restores on SIGTERM) and skips the `if: always()` step; the runner's job-completed hook
 # (.github/scripts/runner-job-completed-hook.sh, wired via the runner's .env ACTIONS_RUNNER_HOOK_JOB_COMPLETED) runs after
-# EVERY job and calls `hosted-window.sh restore-if-needed`, a no-op unless the staff hive is actually stood down. Set the
-# repository variable STAFF_HIVE_URL to the staff hive's public console URL to add a 200 check.
+# EVERY job and calls `hosted-window.sh restore-if-needed`, a no-op unless the staff hive is actually stood down. The
+# staff-console 200 check derives its URL from /etc/pragmatic/staff-placement (line 2 = console host), written when the
+# staff hive is placed, so it never goes stale across re-placements; the STAFF_HIVE_URL env is an optional override only.
 
 name: journey
 
@@ -57,8 +58,6 @@ jobs:
       - name: Journey (report-only; the Hosted path inside the staff-hive window)
         id: journey
         continue-on-error: true
-        env:
-          STAFF_HIVE_URL: ${{ vars.STAFF_HIVE_URL }}
         run: |
           if [[ "$JOURNEY_PATHS" == *hosted* ]]
           then
@@ -68,8 +67,6 @@ jobs:
           fi
       - name: Verify staff hive (restores if still stood down)
         if: always()
-        env:
-          STAFF_HIVE_URL: ${{ vars.STAFF_HIVE_URL }}
         run: bash .github/scripts/hosted-window.sh restore-if-needed && bash .github/scripts/hosted-window.sh verify
       - name: Upload report
         if: always()
