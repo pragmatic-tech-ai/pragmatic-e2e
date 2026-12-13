@@ -2,7 +2,7 @@ import type { Credentials } from './client/credentials.js'
 import type { EnvironmentHandle } from './client/environment-handle.js'
 import type { PlexusSession } from './client/plexus-session.js'
 import type { ILoopEnvironments } from './server/loop-environments.js'
-import { AccountKind, type AccountMinter } from './server/account-minter.js'
+import { AccountKind, type IAccountMinter } from './server/account-minter.js'
 import { RuntimeEndpoint } from './server/runtime-endpoint.js'
 import type { EnvType, Template } from './wire/wire-types.js'
 
@@ -59,6 +59,7 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
 {
     private static readonly NothingToDelete = 'teardown: environment was already gone: '
     private static readonly AlreadyProvisioned = 'provision: a previous provision has not been torn down: '
+    private static readonly AccountsNeedReach = 'an account minter needs an environment reach: account login goes through the reach endpoint'
     private static readonly ReachCloseNote = 'teardown: reach close reported: '
 
     /** Non-fatal observations (e.g. a delete that found nothing). */
@@ -73,8 +74,12 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
         /** Opens the per-environment runtime endpoint; absent when the backend has no kube access (handle endpoint stays unset). */
         private readonly reach?: IEnvironmentReach,
         /** Mints the environment account's token (needs the reach's endpoint); absent -> credentials carry no account token. */
-        private readonly accounts?: AccountMinter)
+        private readonly accounts?: IAccountMinter)
     {
+        if (accounts !== undefined && reach === undefined)
+        {
+            throw new Error(ServerRuntimeProvisioner.AccountsNeedReach)
+        }
     }
 
     public async Provision(spec: ScenarioSpec): Promise<ProvisionedEnvironment>
@@ -83,6 +88,19 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
         {
             throw new Error(ServerRuntimeProvisioner.AlreadyProvisioned + spec.Name)
         }
+        try
+        {
+            return await this.ProvisionCore(spec)
+        }
+        catch (error)
+        {
+            this.accounts?.Cleanup()
+            throw error
+        }
+    }
+
+    private async ProvisionCore(spec: ScenarioSpec): Promise<ProvisionedEnvironment>
+    {
         const environment = await this.environments.Create(spec.Name, spec.Template, spec.Type)
         this.created = true
         let origin: string | undefined
@@ -108,6 +126,7 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
 
     public async Teardown(spec: ScenarioSpec): Promise<void>
     {
+        this.accounts?.Cleanup()
         if (!this.created)
         {
             return

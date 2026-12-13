@@ -1,7 +1,10 @@
 import { describe, it } from 'node:test'
+import { createServer, type Server } from 'node:http'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
 import assert from 'node:assert/strict'
 import { Credentials } from '../client/credentials.js'
-import { AccountKind, AccountMinter, type IAccountLogin, type ISecretFiles } from '../server/account-minter.js'
+import { AccountKind, AccountMinter, HttpAccountLogin, TempSecretFiles, type IAccountLogin, type ISecretFiles } from '../server/account-minter.js'
 import type { ILoopEnvironments } from '../server/loop-environments.js'
 import type { CreateAccountParams, GrantMutationDto } from '../wire/wire-types.js'
 import { ServerRuntimeProvisioner } from '../scenario.js'
@@ -28,6 +31,7 @@ class Rig
     public readonly Logins: string[] = []
     public readonly Files = new Map<string, string>()
     public readonly Log: string[] = []
+    public CleanupCount = 0
     private counter = 0
 
     public Minter(): AccountMinter
@@ -50,6 +54,11 @@ class Rig
             },
         }
         const files: ISecretFiles = {
+            Cleanup: () =>
+            {
+                this.Files.clear()
+                this.CleanupCount++
+            },
             Write: (label, content) =>
             {
                 const path = '/private/' + label + '-' + String(this.counter++)
@@ -118,5 +127,104 @@ describe('AccountMinter', () =>
             minter)
         const provisioned = await provisioner.Provision({ Name: T.Env, Template: Template.DevBlank, Type: EnvType.Development })
         assert.equal(rig.Files.get(provisioned.Credentials.AccountTokenFile), T.KnownToken)
+    })
+})
+
+class Fx
+{
+    public static Build(rig: Rig, failSeed: boolean): ServerRuntimeProvisioner
+    {
+        const handle = new EnvironmentHandle(T.Env, T.Console, T.Issuer, T.Edge)
+        return new ServerRuntimeProvisioner(
+            { Create: async (name: string) => ({ name, environmentId: T.EnvId, status: 'ok' }), Delete: async () => true } as unknown as ILoopEnvironments,
+            { Seed: async () => { if (failSeed) { throw new Error('seed') } } },
+            { Mint: async () => ({ Handle: handle, Credentials: new Credentials('o@x.test', '/pw', '/ca') }) },
+            { Open: async () => T.Origin, Close: async () => undefined },
+            rig.Minter())
+    }
+
+    public static async Serve(status: number, body: string, seen: string[]): Promise<{ server: Server, origin: string }>
+    {
+        const server = createServer((req, res) =>
+        {
+            seen.push(req.method + ' ' + req.url)
+            res.statusCode = status
+            res.end(body)
+        })
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+        const addr = server.address() as { port: number }
+        return { server, origin: 'http://127.0.0.1:' + String(addr.port) }
+    }
+}
+
+describe('ServerRuntimeProvisioner secret cleanup', () =>
+{
+    it('cleans the secret files on teardown', async () =>
+    {
+        const rig = new Rig()
+        const p = Fx.Build(rig, false)
+        await p.Provision({ Name: T.Env, Template: Template.DevBlank, Type: EnvType.Development })
+        assert.ok(rig.Files.size > 0)
+        await p.Teardown({ Name: T.Env, Template: Template.DevBlank, Type: EnvType.Development })
+        assert.equal(rig.Files.size, 0)
+    })
+
+    it('cleans the secret files when provisioning fails', async () =>
+    {
+        const rig = new Rig()
+        await assert.rejects(Fx.Build(rig, true).Provision({ Name: T.Env, Template: Template.DevBlank, Type: EnvType.Development }))
+        assert.ok(rig.CleanupCount >= 1)
+    })
+
+    it('refuses an account minter without a reach', () =>
+    {
+        assert.throws(() => new ServerRuntimeProvisioner({} as ILoopEnvironments, { Seed: async () => undefined }, { Mint: async () => { throw new Error('x') } }, undefined, new Rig().Minter()), /needs an environment reach/)
+    })
+})
+
+describe('TempSecretFiles', () =>
+{
+    it('writes a private file and removes the directory on Cleanup', () =>
+    {
+        const files = new TempSecretFiles()
+        const path = files.Write('a-token', 'secret')
+        assert.equal(readFileSync(path, 'utf8'), 'secret')
+        // Windows ignores the mode argument, so the permission bits are only meaningful on POSIX.
+        if (process.platform !== 'win32')
+        {
+            assert.equal(statSync(path).mode & 0o777, 0o600)
+        }
+        const dir = dirname(path)
+        files.Cleanup()
+        assert.ok(!existsSync(dir))
+        files.Cleanup()
+    })
+})
+
+describe('HttpAccountLogin', () =>
+{
+    it('posts to /auth/login and returns the token', async () =>
+    {
+        const seen: string[] = []
+        const { server, origin } = await Fx.Serve(200, JSON.stringify({ token: T.KnownToken }), seen)
+        try
+        {
+            assert.equal(await new HttpAccountLogin().Login(origin, T.EnvId, 'a@b.test', 'pw'), T.KnownToken)
+            assert.equal(seen[0], 'POST /auth/login?environment=' + T.EnvId)
+        }
+        finally { server.close() }
+    })
+
+    it('fails on HTTP errors, missing tokens and non-JSON bodies without quoting the body', async () =>
+    {
+        for (const [status, body, re] of [[401, 'nope', /HTTP 401/], [200, '{}', /no token/], [200, 'SECRETBODY<html', /not valid JSON/]] as const)
+        {
+            const { server, origin } = await Fx.Serve(status, body, [])
+            try
+            {
+                await assert.rejects(new HttpAccountLogin().Login(origin, T.EnvId, 'a@b.test', 'pw'), (e: Error) => re.test(e.message) && !e.message.includes('SECRETBODY'))
+            }
+            finally { server.close() }
+        }
     })
 })

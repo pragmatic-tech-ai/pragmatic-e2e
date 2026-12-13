@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ILoopEnvironments } from './loop-environments.js'
@@ -31,6 +31,16 @@ export interface IAccountLogin
 export interface ISecretFiles
 {
     Write(label: string, content: string): string
+    /** Removes every file written; safe to call repeatedly or when nothing was written. */
+    Cleanup(): void
+}
+
+/** What the provisioner needs of an account minter. */
+export interface IAccountMinter
+{
+    Mint(envName: string, environmentId: string, appUrl: string, kind: AccountKind): Promise<MintedAccount>
+    /** Removes the secret files this minter wrote. */
+    Cleanup(): void
 }
 
 /** Non-secret progress notes. */
@@ -48,6 +58,8 @@ export class HttpAccountLogin implements IAccountLogin
     private static readonly JsonContentType = 'application/json'
     private static readonly LoginFailedPrefix = 'environment login failed with HTTP '
     private static readonly MissingToken = 'environment login response contained no token'
+    private static readonly UnreadableBody = 'environment login response was not valid JSON'
+    private static readonly NoToken = ''
 
     public async Login(appUrl: string, environmentId: string, email: string, password: string): Promise<string>
     {
@@ -62,8 +74,16 @@ export class HttpAccountLogin implements IAccountLogin
         {
             throw new Error(C.LoginFailedPrefix + String(response.status))
         }
-        const token = (JSON.parse(text) as { token?: unknown }).token
-        if (typeof token !== 'string' || token === '')
+        let token: unknown
+        try
+        {
+            token = (JSON.parse(text) as { token?: unknown }).token
+        }
+        catch
+        {
+            throw new Error(C.UnreadableBody)
+        }
+        if (typeof token !== 'string' || token === C.NoToken)
         {
             throw new Error(C.MissingToken)
         }
@@ -77,7 +97,6 @@ export class TempSecretFiles implements ISecretFiles
     private static readonly DirPrefix = 'e2e-accounts-'
     private static readonly Utf8 = 'utf8'
     private static readonly OwnerOnlyFile = 0o600
-    private static readonly OwnerOnlyDir = 0o700
     private static readonly NameSep = '-'
     private static readonly RandomBytes = 6
     private static readonly RandomEncoding = 'hex'
@@ -92,10 +111,19 @@ export class TempSecretFiles implements ISecretFiles
         writeFileSync(path, content, { encoding: C.Utf8, mode: C.OwnerOnlyFile })
         return path
     }
+
+    public Cleanup(): void
+    {
+        if (this.dir !== undefined)
+        {
+            rmSync(this.dir, { recursive: true, force: true })
+            this.dir = undefined
+        }
+    }
 }
 
 /** Creates tenant-API accounts in an environment and signs them in, keeping only file paths. */
-export class AccountMinter
+export class AccountMinter implements IAccountMinter
 {
     private static readonly ViewerRole = 'Viewer'
     private static readonly RealmKind = 'Realm'
@@ -116,6 +144,11 @@ export class AccountMinter
         private readonly files: ISecretFiles,
         private readonly log: IMintLog)
     {
+    }
+
+    public Cleanup(): void
+    {
+        this.files.Cleanup()
     }
 
     /** Creates an account of the kind (reader and owner get a realm Viewer grant; ungranted gets none), logs in, and writes password + token to private files. */
