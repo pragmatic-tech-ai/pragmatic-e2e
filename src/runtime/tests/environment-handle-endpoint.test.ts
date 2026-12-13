@@ -21,6 +21,14 @@ class E
     public static readonly SeedCall = 'seed:'
     public static readonly AlreadyClosed = 'forward already closed'
     public static readonly SeedBoom = 'seed failed'
+    public static readonly MintBoom = 'mint failed'
+    public static readonly OpenBoom = 'forward could not open'
+    public static readonly DeleteCall = 'delete:'
+    public static readonly Status = 'ok'
+    public static readonly OwnerEmail = 'o@x.test'
+    public static readonly PasswordFile = '/tmp/pw'
+    public static readonly CaFile = '/tmp/ca.pem'
+    public static readonly AlreadyProvisioned = /not been torn down/
 
     public static Spec(): ScenarioSpec
     {
@@ -35,13 +43,17 @@ class E
 
 class FakeReach implements IEnvironmentReach
 {
-    public constructor(private readonly calls: string[], private readonly failClose = false)
+    public constructor(private readonly calls: string[], private readonly failClose = false, private readonly failOpen = false)
     {
     }
 
     public async Open(envName: string): Promise<string>
     {
         this.calls.push(E.OpenCall + envName)
+        if (this.failOpen)
+        {
+            throw new Error(E.OpenBoom)
+        }
         return E.Origin
     }
 
@@ -57,21 +69,42 @@ class FakeReach implements IEnvironmentReach
 
 class Rig
 {
-    public static Build(calls: string[], options: { failClose?: boolean, failSeed?: boolean, withReach?: boolean } = {}): ServerRuntimeProvisioner
+    public static Build(calls: string[], options: { failClose?: boolean, failSeed?: boolean, failMint?: boolean, failOpen?: boolean, withReach?: boolean } = {}): ServerRuntimeProvisioner
     {
         const environments = {
             Create: async (name: string): Promise<LoopEnvironment> =>
             {
                 calls.push(E.CreateCall + name)
-                return { name, environmentId: E.EnvironmentId, status: 'ok' }
+                return { name, environmentId: E.EnvironmentId, status: E.Status }
             },
-            Delete: async (): Promise<boolean> => true,
+            Delete: async (name: string): Promise<boolean> =>
+            {
+                calls.push(E.DeleteCall + name)
+                return true
+            },
         } as unknown as ILoopEnvironments
-        const reach = options.withReach === false ? undefined : new FakeReach(calls, options.failClose)
-        return new ServerRuntimeProvisioner(environments,
-            { Seed: async (name: string) => { calls.push(E.SeedCall + name); if (options.failSeed) { throw new Error(E.SeedBoom) } } },
-            { Mint: async () => ({ Handle: E.Handle(), Credentials: new Credentials('o@x.test', '/tmp/pw', '/tmp/ca.pem') }) },
-            reach)
+        const reach = options.withReach === false ? undefined : new FakeReach(calls, options.failClose, options.failOpen)
+        const seeder = {
+            Seed: async (name: string) =>
+            {
+                calls.push(E.SeedCall + name)
+                if (options.failSeed)
+                {
+                    throw new Error(E.SeedBoom)
+                }
+            },
+        }
+        const minter = {
+            Mint: async () =>
+            {
+                if (options.failMint)
+                {
+                    throw new Error(E.MintBoom)
+                }
+                return { Handle: E.Handle(), Credentials: new Credentials(E.OwnerEmail, E.PasswordFile, E.CaFile) }
+            },
+        }
+        return new ServerRuntimeProvisioner(environments, seeder, minter, reach)
     }
 }
 
@@ -117,6 +150,37 @@ describe('ServerRuntimeProvisioner runtime endpoint', () =>
         await provisioner.Provision(E.Spec())
         await provisioner.Teardown(E.Spec())
         assert.ok(provisioner.Notes.some(n => n.includes(E.AlreadyClosed)))
+        const close = calls.indexOf(E.CloseCall + E.Name)
+        const del = calls.indexOf(E.DeleteCall + E.Name)
+        assert.ok(del >= 0, 'Delete ran')
+        assert.ok(close >= 0 && close < del, 'Close ran before Delete')
+    })
+
+    it('closes the reach when Open itself throws', async () =>
+    {
+        const calls: string[] = []
+        const provisioner = Rig.Build(calls, { failOpen: true })
+        await assert.rejects(provisioner.Provision(E.Spec()), new RegExp(E.OpenBoom))
+        await provisioner.Teardown(E.Spec())
+        assert.equal(calls.filter(c => c === E.CloseCall + E.Name).length, 1)
+    })
+
+    it('closes the reach when Mint fails', async () =>
+    {
+        const calls: string[] = []
+        const provisioner = Rig.Build(calls, { failMint: true })
+        await assert.rejects(provisioner.Provision(E.Spec()), new RegExp(E.MintBoom))
+        await provisioner.Teardown(E.Spec())
+        assert.equal(calls.filter(c => c === E.CloseCall + E.Name).length, 1)
+    })
+
+    it('fails fast on a second Provision without a Teardown, opening no second reach', async () =>
+    {
+        const calls: string[] = []
+        const provisioner = Rig.Build(calls)
+        await provisioner.Provision(E.Spec())
+        await assert.rejects(provisioner.Provision(E.Spec()), E.AlreadyProvisioned)
+        assert.equal(calls.filter(c => c === E.OpenCall + E.Name).length, 1)
     })
 
     it('closes the reach on teardown even when seeding failed after it opened', async () =>

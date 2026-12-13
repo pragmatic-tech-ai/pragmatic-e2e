@@ -8,6 +8,7 @@ export class EnvironmentHandle
     private static readonly BadIssuer = 'the realm issuer must be an https URL ending in /realms/<tenant>: '
     private static readonly HttpsProtocol = 'https:'
     private static readonly PathSeparator = '/'
+    private static readonly Unset = ''
     private static readonly NoAppUrl = 'this environment handle has no app url (no per-environment reach was opened for it)'
     private static readonly NoRuntimeWsUrl = 'this environment handle has no runtime websocket url (no per-environment reach was opened for it)'
 
@@ -21,9 +22,9 @@ export class EnvironmentHandle
         /** The platform edge Plexus is pointed at. */
         public readonly PlatformAddress: string,
         /** The per-environment runtime origin (where the deployed app is served); empty until a reach is opened. */
-        private readonly appUrl: string = '',
+        private readonly appUrl: string = EnvironmentHandle.Unset,
         /** The per-environment runtime WebSocket (`ws[s]://host/?environment=<id>`); empty until a reach is opened. */
-        private readonly runtimeWsUrl: string = '')
+        private readonly runtimeWsUrl: string = EnvironmentHandle.Unset)
     {
         this.Issuer()
     }
@@ -31,7 +32,7 @@ export class EnvironmentHandle
     /** The deployed app's origin in this environment; throws when no reach was opened for the handle. */
     public get AppUrl(): string
     {
-        if (this.appUrl === '')
+        if (this.appUrl === EnvironmentHandle.Unset)
         {
             throw new Error(EnvironmentHandle.NoAppUrl)
         }
@@ -41,7 +42,7 @@ export class EnvironmentHandle
     /** The environment's runtime WebSocket; throws when no reach was opened for the handle. */
     public get RuntimeWsUrl(): string
     {
-        if (this.runtimeWsUrl === '')
+        if (this.runtimeWsUrl === EnvironmentHandle.Unset)
         {
             throw new Error(EnvironmentHandle.NoRuntimeWsUrl)
         }

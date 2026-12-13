@@ -57,6 +57,7 @@ export interface IEnvironmentReach
 export class ServerRuntimeProvisioner implements IScenarioProvisioner
 {
     private static readonly NothingToDelete = 'teardown: environment was already gone: '
+    private static readonly AlreadyProvisioned = 'provision: a previous provision has not been torn down: '
     private static readonly ReachCloseNote = 'teardown: reach close reported: '
 
     /** Non-fatal observations (e.g. a delete that found nothing). */
@@ -75,6 +76,10 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
 
     public async Provision(spec: ScenarioSpec): Promise<ProvisionedEnvironment>
     {
+        if (this.created || this.reachOpen)
+        {
+            throw new Error(ServerRuntimeProvisioner.AlreadyProvisioned + spec.Name)
+        }
         const environment = await this.environments.Create(spec.Name, spec.Template, spec.Type)
         this.created = true
         let origin: string | undefined

@@ -22,6 +22,7 @@ export class StandingHiveEnv
 export class StandingHiveBackend implements IBackendProvider
 {
     private static readonly DefaultEnvironmentName = 'e2e'
+    private static readonly Unset = ''
     private static readonly MissingPrefix = 'standing backend: missing required env var '
     private static readonly NotAFilePrefix = 'standing backend: not a readable file: '
 
@@ -36,7 +37,7 @@ export class StandingHiveBackend implements IBackendProvider
         const caFile = this.RequireFile(E.CaFile)
         const name = this.env[E.EnvironmentName]?.trim() || StandingHiveBackend.DefaultEnvironmentName
         return {
-            handle: new EnvironmentHandle(name, this.Require(E.ConsoleUrl), this.Require(E.RealmIssuer), this.Require(E.PlatformAddress), this.env[E.AppUrl]?.trim() ?? '', this.env[E.RuntimeWsUrl]?.trim() ?? ''),
+            handle: new EnvironmentHandle(name, this.Require(E.ConsoleUrl), this.Require(E.RealmIssuer), this.Require(E.PlatformAddress), this.env[E.AppUrl]?.trim() ?? StandingHiveBackend.Unset, this.env[E.RuntimeWsUrl]?.trim() ?? StandingHiveBackend.Unset),
             creds: new Credentials(this.Require(E.OwnerEmail), passwordFile, caFile),
         }
     }
@@ -48,8 +49,8 @@ export class StandingHiveBackend implements IBackendProvider
 
     private Require(name: string): string
     {
-        const value = this.env[name]?.trim() ?? ''
-        if (value === '')
+        const value = this.env[name]?.trim() ?? StandingHiveBackend.Unset
+        if (value === StandingHiveBackend.Unset)
         {
             throw new Error(StandingHiveBackend.MissingPrefix + name)
         }
