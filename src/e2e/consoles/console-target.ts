@@ -14,6 +14,9 @@ export class ConsoleTargetEnv
     public static readonly OtherEmail = 'E2E_CONSOLES_OTHER_EMAIL'
     public static readonly OtherPasswordFile = 'E2E_CONSOLES_OTHER_PASSWORD_FILE'
     public static readonly OtherTenantUrl = 'E2E_CONSOLES_OTHER_TENANT_URL'
+    /** A throwaway tenant the owner credentials sign in to; the suite deletes it. */
+    public static readonly DisposableTenantId = 'E2E_CONSOLES_DISPOSABLE_TENANT_ID'
+    public static readonly DisposableTenantUrl = 'E2E_CONSOLES_DISPOSABLE_TENANT_URL'
 }
 
 /** Where the console suite finds its backend; read from the environment, never constructing a console in-process. */
