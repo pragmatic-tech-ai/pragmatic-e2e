@@ -54,18 +54,28 @@ Endpoint names below are best-known targets and must be verified against the ser
 | `src/smoke/in-hive-console-smoke.ts:381-385,822-827,923` | prerequisites: namespace, agent-token secret, nginx ingress class, ClusterRoles, admission policies/bindings, namespace removal | keep | kubectl infra probe |
 | `src/smoke/in-cluster-idp-smoke.ts:210,314,341`, `k8s-hive-smoke.ts:356`, `registry-provenance-smoke.ts:315`, `rollout-pull-smoke.ts:441,467`, `rollout-push-smoke.ts:298` | namespace/secret/pod existence and phase via kubectl | keep | kubectl infra probes |
 | `src/smoke/rollout-pull-smoke.ts:271`, `rollout-push-smoke.ts:208`, `in-cluster-federation-smoke.ts:384`, `desktop-sign-in-smoke.ts:404-410` | `store.Load()` / `directory.Load()` / `registry.Load()` for in-process composition | needs-judgment | composition of tenant-plane objects, not assertions; any later `Get`/`List` on them must be re-expressed (a) when those smokes migrate; no assertion line found on these in this sweep |
+| `src/e2e/capstones/tests/sp0-capstone-e2e.test.ts:182`, `sp1-capstone-e2e.test.ts:220` | not assertions: read the runtime env's provisioned admin password from `secrets.json` in the bundle dir to log in | keep | e2e-owned filesystem probe of the stack it launched (credential discovery); becomes **c** if the server runs remote |
+| `src/e2e/capstones/tests/security-capstone-e2e.test.ts:989-1000` | after `EnvironmentService.Create` the env security model equals `EnvironmentSecuritySeed.For(...)` (`AdminGetSecurityModel`); then account create / role grant / `AdminSetSecurityModel` applied and read back | a | platform admin API for env security model get/set/grant (`/api/automation` security actions; verify) |
+| `src/e2e/capstones/tests/security-capstone-e2e.test.ts:42,108` | security data read/written through in-process `AdminService` over `PragmaticServer.SecurityAdmin()` (grants, audit, accounts, tokens) | a | env-server security admin wire / `/api/automation` security actions; audit read via the same admin API (verify) |
+| `src/e2e/capstones/tests/security-capstone-e2e.test.ts:572-587` | not assertions: composes the env server in-process from config/secrets files (`ServerBootstrap.ComposeOptions`, `EnvironmentProvisioningFactory`, `ProvisionedSecretsFactory`) | needs-judgment | harness composition; disappears when the server is a black-box runtime, config must then be supplied to that process |
+| `src/e2e/capstones/tests/security-capstone-e2e.test.ts:723-731` | not assertions: builds `EnvironmentRegistry`/`PlatformDirectory`/`EnvironmentService` over temp registry JSON files and an in-process Docker seam | needs-judgment | tenant-plane composition; replaced by the real platform admin API on the server runtime |
+| `src/e2e/cluster/tests/cluster-e2e.test.ts:57-63`, `cluster-multi-instance-e2e.test.ts:62-68`, `gateway-drain.test.ts:121-127` | not assertions: mint an admin bearer by writing a grant and issuing a token through the in-process server pack (`pack.Grants.Save`, `pack.Tokens.Issue`) | c | state-injection into the env server; black-box needs real sign-in (b/a) or a test-only token-mint endpoint |
+| `src/e2e/cluster/tests/cluster-e2e.test.ts:89-90,124-135,197` | `LanguageService.WhenIdle()` as readiness barrier after OpenSolution | a | poll an API/automation readiness or open-solution completion signal (verify) |
+| `src/e2e/cluster/tests/cluster-e2e.test.ts:129-135` | `ls1.GraphChanged.emit(...)` injected in-process; asserts t1 client received >=1 push and t2 received 0 (tenant isolation of pushes) | c | the injection has no API (needs a test-only change-trigger); the observed pushes are client-side (b). Alternative: trigger a real model edit via API and assert pushes (a) |
+| `src/e2e/cluster/tests/cluster-e2e.test.ts:42-52`, `cluster-multi-instance-e2e.test.ts:54-61`, `gateway-drain.test.ts:116`, `ratelimit-upgrade.test.ts:105-106` | not assertions: `InMemoryEnvironmentProvisioning` and `WorkerHost.StartAsync` composed in-process (env list, platform `E2ePlatform.Mem()`) | needs-judgment | server composition; black-box requires the server runtime to accept equivalent provisioning config |
+| `src/e2e/cluster/tests/gateway-drain.test.ts:21,210-340`, `ratelimit-upgrade.test.ts:17,81-83` | gateway behaviour asserted against stub/counting `IWorkerRouter` (503 on drain, router call counts, observability events) | needs-judgment | gateway internals with injected routers; not backend state, confirm whether they belong in the black-box suite or stay as component tests |
 
-Notes on uncovered ground: `src/e2e/capstones` and `src/e2e/cluster` import tenant-plane / in-memory provisioning but are outside this task's three directories; their store reads were not inventoried here and the owner of those suites must repeat this classification (flagged, not silently dropped). `src/live-loop` non-test files other than the orchestrator contain no state assertions.
+Coverage note: `src/e2e/capstones` and `src/e2e/cluster` were added in a follow-up sweep (see the last ten rows). `src/live-loop` non-test files other than the orchestrator contain no state assertions.
 
 ## Summary counts (ledger rows, grouped lines counted once)
 
 | class | rows |
 |---|---|
-| a (API/agentic read) | 9 (incl. split rows whose behavioural half is a) |
+| a (API/agentic read) | 12 (incl. split rows whose behavioural half is a) |
 | b (client-runtime UI) | 2 |
-| c (inspection endpoint) | 6 definite (`environment-service:1353`; `tenant-oidc-clients:290, 345/351, 375/391-393, 428-429, 443`) plus conditional c on `environment-service:1285-1289` allow-list contents and `SeedSession` |
-| keep (e2e infra probe) | 15 |
-| needs-judgment | 7 |
+| c (inspection endpoint) | 8 definite (`environment-service:1353`; `tenant-oidc-clients:290, 345/351, 375/391-393, 428-429, 443`; cluster token-mint; cluster `GraphChanged.emit`) plus conditional c on `environment-service:1285-1289` allow-list contents and `SeedSession` |
+| keep (e2e infra probe) | 16 |
+| needs-judgment | 11 |
 
 Row-level split assertions (one behavioural half a, one storage half c) are counted under the class that blocks the migration (c).
 
