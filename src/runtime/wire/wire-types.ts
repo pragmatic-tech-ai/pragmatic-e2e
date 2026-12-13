@@ -208,6 +208,7 @@ export interface GrantMutationDto
     resourcePath?: string[]
 }
 
+// TODO(promote): move ConnectorCredentialsProtocol into @pragmatic-tech-ai/pragmatic-protocol AdminProtocol and delete these copies
 /** The body of the connector-secret set (PUT .../admin/connector-credentials): the connector's secret reference and the secret. */
 export interface SetConnectorCredentialsParams
 {
