@@ -23,7 +23,7 @@ import { SyncedGroupClient } from '../../../runtime/server/synced-group-client.j
 import { UpgradeClient } from '../../../runtime/server/upgrade-client.js'
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
 import { CapstoneAppBuilder } from '../capstone-app-builder.js'
-import { CapstoneSecurityPlan } from '../capstone-security-plan.js'
+import { RicherFixtureSecurityPlan } from '../richer-fixture-security-plan.js'
 import { SecurityCapstonePlan } from '../security-capstone-plan.js'
 import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
 
@@ -38,7 +38,7 @@ import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
  * deploy (`UpgradeClient`), and a dev-environment graph promoted into the runtime environment by the owner (`StackLoopGraphs`).
  *
  * The deployed app is the richer `CapstoneAppBuilder` fixture (the sp1 task plus person with a secured salary, an owned
- * project and a reified assignment edge), shaped by `CapstoneSecurityPlan`. It also asserts: a secured field the owner sees
+ * project and a reified assignment edge), shaped by `RicherFixtureSecurityPlan`. It also asserts: a secured field the owner sees
  * and the reader does not (`Compensation` profile held by the owner only), a hidden edge (an edge is visible only when both
  * endpoints are, and the project is invisible to the reader), and per-row sharing (`ShareClient` share, then unshare, of the
  * owned project). A record the caller may not see is filtered out of a read rather than refused, so "denied" for a read is
@@ -138,7 +138,7 @@ class SecurityCapstone
                 const ungranted = await accounts.Mint(env, handle.EnvironmentId, handle.AppUrl, AccountKind.Ungranted)
                 const catalog = await environments.AdminGetSecurityCatalog(env)
                 const current = await environments.AdminGetSecurityModel(env)
-                await environments.AdminSetSecurityModel(env, CapstoneSecurityPlan.Build(current, catalog, {
+                await environments.AdminSetSecurityModel(env, RicherFixtureSecurityPlan.Build(current, catalog, {
                     Owner: owner.AccountPrincipalId,
                     Reader: reader.PrincipalId,
                     ManualMember: manual.PrincipalId,

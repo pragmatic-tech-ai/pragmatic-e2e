@@ -13,7 +13,7 @@ import { SecurityCapstonePlan, type SecurityCapstonePrincipals } from './securit
  *  - the `assignment` edge concept takes no privileges: it is visible only when both endpoints are, so it stays hidden from
  *    the reader while the project is unshared (no securing mechanism is invented for it).
  */
-export class CapstoneSecurityPlan
+export class RicherFixtureSecurityPlan
 {
     private static readonly MissingSecuredField = 'the environment security catalog declares no secured field: '
     private static readonly MissingProfile = 'the environment security catalog has no profile granting read on: '
@@ -22,7 +22,7 @@ export class CapstoneSecurityPlan
 
     public static Build(current: SecurityModelDto | undefined, catalog: SecurityCatalogDto, who: SecurityCapstonePrincipals): SecurityModelDto
     {
-        const C = CapstoneSecurityPlan
+        const C = RicherFixtureSecurityPlan
         const B = CapstoneAppBuilder
         const field = B.PersonConcept + C.FieldSeparator + B.SalaryField
         if (!catalog.securedFields.some(f => f.concept === B.PersonConcept && f.field === B.SalaryField))
