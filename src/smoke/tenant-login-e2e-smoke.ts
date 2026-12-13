@@ -21,7 +21,7 @@
  * CreateBound does): a Local/Attach hive's detail health probe and its roll Push both go through the kubectl
  * orchestrator, so the hive-bound environment must be a real workload on that cluster -- a plain docker-container
  * environment is invisible to the hive's orchestrator and would make the hive-detail health 500. This mirrors the
- * proven rollout-push-smoke.ts, which is the real-cluster model for an observable roll.
+ * (since retired) rollout-push smoke: a real-cluster workload whose running image is observable.
  */
 import { generateKeyPairSync } from 'node:crypto'
 import { SmokeCluster } from './smoke-cluster.js'
