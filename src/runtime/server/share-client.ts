@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { PragmaticClient, ShareStatus, type ListSharesParams, type ListSharesResultDto, type ShareParams, type ShareResultDto, type ShareSubjectDto, type UnshareParams, type UnshareResultDto } from '@pragmatic-tech-ai/pragmatic-protocol'
-import { AppDataDeniedError } from './app-data-client.js'
+import { AppDataClient, AppDataDeniedError } from './app-data-client.js'
 
 /**
  * Per-record sharing on a deployed app, as a signed-in account.
@@ -49,7 +49,6 @@ export class ProtocolShareConnector
  */
 export class ShareClient implements IShareClient
 {
-    private static readonly DeniedPattern = /denied|forbidden|not authori[sz]ed|unauthori[sz]ed|permission/i
     private static readonly ShareFailed = 'share failed: '
     private static readonly ReasonSep = ': '
     private static readonly NoReason = ''
@@ -108,7 +107,7 @@ export class ShareClient implements IShareClient
         }
         catch (error)
         {
-            if (error instanceof Error && !(error instanceof AppDataDeniedError) && ShareClient.DeniedPattern.test(error.message))
+            if (error instanceof Error && !(error instanceof AppDataDeniedError) && AppDataClient.DeniedPattern.test(error.message))
             {
                 throw new AppDataDeniedError(error.message)
             }

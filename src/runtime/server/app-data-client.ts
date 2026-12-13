@@ -72,7 +72,7 @@ export class ProtocolAppDataConnector
  */
 export class AppDataClient implements IAppDataClient
 {
-    private static readonly DeniedPattern = /denied|forbidden|not authori[sz]ed|unauthori[sz]ed|permission/i
+    public static readonly DeniedPattern = /denied|forbidden|not authori[sz]ed|unauthori[sz]ed|permission/i
     private static readonly WriteFailed = 'app data write failed: '
     private static readonly ReasonSep = ': '
     private static readonly NoReason = ''
