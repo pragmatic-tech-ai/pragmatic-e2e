@@ -35,7 +35,7 @@ class TenantPlaneImportScan
 
 describe('no tenant-plane import under src/', () =>
 {
-    it('test_src_has_no_tenant_plane_import', { skip: TenantPlaneImportScan.SkipReason }, () =>
+    it('test_src_has_no_tenant_plane_import', () =>
     {
         assert.deepEqual(TenantPlaneImportScan.Offenders(), [])
     })

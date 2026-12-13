@@ -11,7 +11,7 @@ class AppHostCopies
     public static readonly Utf8 = 'utf8'
     public static readonly PackageJson = 'package.json'
     public static readonly Name = '@pragmatic-tech-ai/pragmatic-app-host'
-    public static readonly SkipReason = 'un-skip at Task 10 cutover: tenant-plane nests its own pragmatic-app-host copy until it is removed'
+    public static readonly SkipReason = 'blocked: src/ is tenant-plane-free, but the compile still pulls tenant-plane (which nests its own pragmatic-app-host@0.22.3) transitively through vendored repos/pragmatic-platform-admin/src/* reach-ins. Un-skip once those console-internals reach-ins are replaced with e2e-owned code and tenant-plane leaves package.json.'
 
     /** Every resolved pragmatic-app-host package.json under node_modules (nested copies included). */
     public static Find(root: string = process.cwd()): string[]
