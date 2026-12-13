@@ -223,6 +223,14 @@ export interface ConnectorCredentialsStatusDto
     configured: boolean
 }
 
+// TODO(promote): move SyncedGroupsProtocol into @pragmatic-tech-ai/pragmatic-protocol AdminProtocol and delete these copies
+/** The body of the synced-group injection (PUT .../admin/synced-groups): the IdP group id and the FULL set of principal ids in it (an empty set removes the group). */
+export interface InjectSyncedGroupParams
+{
+    group: string
+    members: string[]
+}
+
 export interface TokenIssuedDto
 {
     tokenRef: string
