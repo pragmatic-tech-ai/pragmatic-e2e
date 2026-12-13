@@ -7,15 +7,7 @@ import { RuntimeReaderSecurity } from '../../../repos/pragmatic-platform-admin/s
  */
 export class Sp1SecurityPlan
 {
-    private static readonly EmailDomainSep = '@'
     private static readonly MissingConcept = 'the deployed concept is absent from the environment security catalog: '
-
-    /** The principal id a minted account signs in under (the minter derives the email as `<principal>@<domain>`). */
-    public static PrincipalOf(email: string): string
-    {
-        const at = email.indexOf(Sp1SecurityPlan.EmailDomainSep)
-        return at < 0 ? email : email.slice(0, at)
-    }
 
     /** The security model granting `owner` write/admin and `reader` read-only on `concept` (resolved against the catalog). */
     public static Build(current: SecurityModelDto | undefined, catalog: SecurityCatalogDto, concept: string, ownerPrincipal: string, readerPrincipal: string): SecurityModelDto

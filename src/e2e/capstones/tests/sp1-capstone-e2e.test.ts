@@ -28,18 +28,19 @@ import { Sp1SecurityPlan } from '../sp1-security-plan.js'
 class Sp1Capstone
 {
     public static readonly Title = 'SP1 capstone: generate a per-concept CRUD app, configure roles live, admin CRUD + reader RBAC denial'
+    public static readonly TimeoutMs = 30 * 60_000
     public static readonly EvidencePrefix = 'sp1-evidence-'
     private static readonly TitleValue = 'write the capstone'
     private static readonly UpdatedTitleValue = 'write the capstone, twice'
     private static readonly PriorityValue = 1
     private static readonly UpdatedPriorityValue = 2
     private static readonly ReadAll = 'MATCH (n:task) RETURN n.title'
-    private static readonly OwnerNotMinted = 'the provisioned environment carries no owner account: '
     private static readonly MissingEnvironments = 'the composition exposes no environments/accounts for live role configuration'
     private static readonly OwnerCreateFailed = 'owner create failed: '
     private static readonly OwnerReadMissing = 'owner read-back did not return the created row'
     private static readonly OwnerUpdateMissing = 'owner read-back did not return the updated row'
     private static readonly OwnerDeleteStillThere = 'owner delete left the row readable'
+    private static readonly ReaderReadDenied = 'reader read must succeed (Reader role scoping)'
     private static readonly ReaderWriteAllowed = 'reader write must be denied'
     private static readonly UngrantedWriteAllowed = 'ungranted write must be denied'
     private static readonly UngrantedReadAllowed = 'ungranted read must be denied'
@@ -70,7 +71,7 @@ class Sp1Capstone
                 const handle = provisioned.Handle
                 const owner = provisioned.Credentials
                 const env = spec.Name
-                const ownerPrincipal = Sp1SecurityPlan.PrincipalOf(owner.AccountEmail)
+                const ownerPrincipal = owner.AccountPrincipalId
 
                 // 1. Deploy the generated bundle as the tenant owner (path b, over the runtime websocket).
                 await new DeployClient(ownerApi, handle.RuntimeWsUrl).Deploy(env, params)
@@ -80,7 +81,7 @@ class Sp1Capstone
                 const ungranted = await accounts.Mint(env, handle.EnvironmentId, handle.AppUrl, AccountKind.Ungranted)
                 const catalog = await environments.AdminGetSecurityCatalog(env)
                 const current = await environments.AdminGetSecurityModel(env)
-                await environments.AdminSetSecurityModel(env, Sp1SecurityPlan.Build(current, catalog, Sp1AppBuilder.Concept, ownerPrincipal, Sp1SecurityPlan.PrincipalOf(reader.Email)))
+                await environments.AdminSetSecurityModel(env, Sp1SecurityPlan.Build(current, catalog, Sp1AppBuilder.Concept, ownerPrincipal, reader.PrincipalId))
 
                 // 3. Owner: admin CRUD succeeds.
                 const ownerData = AppDataClient.FromTokenFile(handle.RuntimeWsUrl, owner.AccountTokenFile)
@@ -93,6 +94,7 @@ class Sp1Capstone
                 // 4. Reader and ungranted: RBAC denies (fail-closed).
                 const readerData = AppDataClient.FromTokenFile(handle.RuntimeWsUrl, reader.TokenFile)
                 await assert.rejects(readerData.Create(env, Sp1AppBuilder.Concept, C.Fields(C.TitleValue, C.PriorityValue)), AppDataDeniedError, C.ReaderWriteAllowed)
+                assert.ok(C.Holds(await readerData.Read(env, C.ReadAll), C.UpdatedTitleValue), C.ReaderReadDenied)
                 const ungrantedData = AppDataClient.FromTokenFile(handle.RuntimeWsUrl, ungranted.TokenFile)
                 await assert.rejects(ungrantedData.Create(env, Sp1AppBuilder.Concept, C.Fields(C.TitleValue, C.PriorityValue)), AppDataDeniedError, C.UngrantedWriteAllowed)
                 await assert.rejects(ungrantedData.Read(env, C.ReadAll), AppDataDeniedError, C.UngrantedReadAllowed)
@@ -124,7 +126,7 @@ class Sp1Capstone
     }
 }
 
-test(Sp1Capstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: 30 * 60_000 }, async () =>
+test(Sp1Capstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: Sp1Capstone.TimeoutMs }, async () =>
 {
     await Sp1Capstone.Run()
 })

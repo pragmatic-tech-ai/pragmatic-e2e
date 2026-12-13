@@ -17,8 +17,19 @@ export class Credentials
         public readonly CaFile: string,
         private readonly accountTokenFile: string = Credentials.Unset,
         private readonly accountEmail: string = Credentials.Unset,
-        private readonly accountPasswordFile: string = Credentials.Unset)
+        private readonly accountPasswordFile: string = Credentials.Unset,
+        private readonly accountPrincipalId: string = Credentials.Unset)
     {
+    }
+
+    /** The environment account's principal id (what role assignments and grants name); throws when none was minted. */
+    public get AccountPrincipalId(): string
+    {
+        if (this.accountPrincipalId === Credentials.Unset)
+        {
+            throw new Error(Credentials.NoAccountLogin)
+        }
+        return this.accountPrincipalId
     }
 
     /** The environment account's email (the browser sign-in at the served app); throws when none was minted. */
@@ -54,13 +65,13 @@ export class Credentials
     /** The same credentials plus the path of the environment account's token file. */
     public WithAccountToken(accountTokenFile: string): Credentials
     {
-        return new Credentials(this.OwnerEmail, this.PasswordFile, this.CaFile, accountTokenFile, this.accountEmail, this.accountPasswordFile)
+        return new Credentials(this.OwnerEmail, this.PasswordFile, this.CaFile, accountTokenFile, this.accountEmail, this.accountPasswordFile, this.accountPrincipalId)
     }
 
     /** The same credentials plus the environment account's login (email + password file) and token file. */
-    public WithAccount(email: string, passwordFile: string, accountTokenFile: string): Credentials
+    public WithAccount(email: string, passwordFile: string, accountTokenFile: string, principalId: string = Credentials.Unset): Credentials
     {
-        return new Credentials(this.OwnerEmail, this.PasswordFile, this.CaFile, accountTokenFile, email, passwordFile)
+        return new Credentials(this.OwnerEmail, this.PasswordFile, this.CaFile, accountTokenFile, email, passwordFile, principalId)
     }
 
     public toString(): string
