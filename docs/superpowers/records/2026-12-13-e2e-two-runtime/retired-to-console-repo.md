@@ -10,3 +10,7 @@
 | tenant-provisioning-service.test.ts:380-406 | Revoke failure after reset yields sessionsRevoked=false + warning; refused IdP reset ends no session (injected revokers) | pragmatic-platform-admin |
 | tenant-provisioning-service.test.ts:408-472 | Transport error code classification (nothing changed vs may have been applied); in-flight reset lock (gated fake client) | pragmatic-platform-admin |
 | tenant-provisioning-service.test.ts:474-523 | In-hive mode records tenant + owner email, starts no IdP (NeverIdp fake, account index) | pragmatic-platform-admin |
+| tenant-oidc-clients.test.ts:334-353 | TenantOidcClients reuse within TTL / registered once per process / rotate after TTL against pg-mem SqlSecretStore + TenantAdminClientRegistry with an injected clock and recording admin client (black-box twin: named skip, needs rotation-state endpoint) | pragmatic-tenant-admin (tenant-OIDC-client service; tenant-plane code consumed by it) |
+| tenant-oidc-clients.test.ts:355-368 | A fresh TenantOidcClients over the same stores reuses the secret and registers once more (in-process store + recording admin client) | pragmatic-tenant-admin |
+| tenant-oidc-clients.test.ts:370-396 | Missing stored secret mints a fresh one; corrupt rotatedAt counts as aged (Registry.Put state injection) | pragmatic-tenant-admin |
+| tenant-oidc-clients.test.ts:435-446 | Failed IdP registration (ThrowingAdminClient) rejects without the secret in the error | pragmatic-tenant-admin |
