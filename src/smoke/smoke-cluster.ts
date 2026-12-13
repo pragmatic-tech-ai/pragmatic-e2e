@@ -1,4 +1,14 @@
-import { LocalDevCluster } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+/** The local development kind cluster's fixed coordinates (e2e-owned; mirrors what `dev/dev-cluster.ts up` creates). */
+export class LocalDevClusterCoords
+{
+    private static readonly Name = 'pragmatic-dev'
+    private static readonly ContextPrefix = 'kind-'
+    private static readonly NodeSuffix = '-control-plane'
+    /** The kubectl context: `kind-pragmatic-dev`. */
+    public static readonly Context = LocalDevClusterCoords.ContextPrefix + LocalDevClusterCoords.Name
+    /** The kind node container: `pragmatic-dev-control-plane`. */
+    public static readonly Node = LocalDevClusterCoords.Name + LocalDevClusterCoords.NodeSuffix
+}
 
 /**
  * Which local cluster the gated real-cluster smokes run against. They default to the local development kind cluster
@@ -12,8 +22,8 @@ export class SmokeCluster
 {
     public static readonly ContextEnv = 'PRAGMATIC_SMOKE_CONTEXT'
     public static readonly NodeEnv = 'PRAGMATIC_SMOKE_NODE'
-    public static readonly DefaultContext = LocalDevCluster.Context
-    public static readonly DefaultNode = LocalDevCluster.Node
+    public static readonly DefaultContext = LocalDevClusterCoords.Context
+    public static readonly DefaultNode = LocalDevClusterCoords.Node
     private static readonly KindContextPrefix = 'kind-'
     private static readonly ControlPlaneSuffix = '-control-plane'
 

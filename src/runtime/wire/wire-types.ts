@@ -26,6 +26,23 @@ export enum Template
     RuntimePostgres = 'runtime-postgres'
 }
 
+/** Which cloud/cluster backend a hive runs on (mirrors the platform record's wire values). */
+export enum HiveBackend
+{
+    Aks = 'aks',
+    Eks = 'eks',
+    Gke = 'gke',
+    Private = 'private',
+    Local = 'local'
+}
+
+/** Whether infrastructure is provisioned by the platform or attached from outside. */
+export enum InfraMode
+{
+    Provision = 'provision',
+    Attach = 'attach'
+}
+
 /** An environment as the console serves it: connect info, no internals or secrets. */
 export interface EnvironmentDto
 {

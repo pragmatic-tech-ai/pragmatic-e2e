@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import { KubectlError } from '@pragmatic-tech-ai/pragmatic-kube'
-import { LocalDevCluster } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { LocalDevClusterCoords } from './smoke-cluster.js'
 
 /**
  * Loads host docker image refs into a kind node's containerd store (by default the local development cluster's,
- * LocalDevCluster), the same way `kind load docker-image` does
+ * local dev cluster), the same way `kind load docker-image` does
  * (`docker save <refs> | docker exec -i <node> ctr -n k8s.io images import -`).
  *
  * A kind node (Docker Desktop's built-in Kubernetes is one too, node `desktop-control-plane`) keeps a containerd image
@@ -19,7 +19,7 @@ import { LocalDevCluster } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
  */
 export class KindImageLoader
 {
-    private static readonly DefaultNode = LocalDevCluster.Node
+    private static readonly DefaultNode = LocalDevClusterCoords.Node
     private static readonly Docker = 'docker'
     private static readonly SaveVerb = 'save'
     private static readonly ExecVerb = 'exec'
