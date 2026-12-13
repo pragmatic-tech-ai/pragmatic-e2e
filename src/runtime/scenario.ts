@@ -19,7 +19,7 @@ export interface ProvisionedEnvironment
     Credentials: Credentials
 }
 
-/** The server side of a scenario: provision + seed + mint, and tear down. Teardown must be safe when nothing (or only part) was provisioned. */
+/** The server side of a scenario: provision + seed + mint, and tear down. Teardown must delete only what this run created (never a pre-existing environment of the same name) and be safe when nothing was created. */
 export interface IScenarioProvisioner
 {
     Provision(spec: ScenarioSpec): Promise<ProvisionedEnvironment>
@@ -47,6 +47,12 @@ export interface ICredentialMinter
 /** Provisions through the server runtime's environment driver; seeding and minting are injected seams. */
 export class ServerRuntimeProvisioner implements IScenarioProvisioner
 {
+    private static readonly NothingToDelete = 'teardown: environment was already gone: '
+
+    /** Non-fatal observations (e.g. a delete that found nothing). */
+    public readonly Notes: string[] = []
+    private created = false
+
     public constructor(
         private readonly environments: ILoopEnvironments,
         private readonly seeder: IEnvironmentSeeder,
@@ -57,13 +63,22 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
     public async Provision(spec: ScenarioSpec): Promise<ProvisionedEnvironment>
     {
         await this.environments.Create(spec.Name, spec.Template, spec.Type)
+        this.created = true
         await this.seeder.Seed(spec.Name)
         return this.minter.Mint(spec.Name)
     }
 
     public async Teardown(spec: ScenarioSpec): Promise<void>
     {
-        await this.environments.Delete(spec.Name)
+        if (!this.created)
+        {
+            return
+        }
+        this.created = false
+        if (!await this.environments.Delete(spec.Name))
+        {
+            this.Notes.push(ServerRuntimeProvisioner.NothingToDelete + spec.Name)
+        }
     }
 }
 
@@ -80,10 +95,11 @@ export class Scenario
     public async Run<T>(spec: ScenarioSpec, body: (session: PlexusSession, provisioned: ProvisionedEnvironment) => Promise<T>): Promise<T>
     {
         let failed = false
+        let session: PlexusSession | undefined
         try
         {
             const provisioned = await this.server.Provision(spec)
-            const session = await this.client.LaunchAgainst(provisioned.Handle, provisioned.Credentials)
+            session = await this.client.LaunchAgainst(provisioned.Handle, provisioned.Credentials)
             return await body(session, provisioned)
         }
         catch (error)
@@ -93,18 +109,28 @@ export class Scenario
         }
         finally
         {
-            try
+            // Close the client before its environment goes away; teardown runs even if close failed, and a cleanup
+            // failure never masks an earlier error (the first cleanup failure surfaces when there was none).
+            const closeFailure = await Scenario.Attempt(() => session?.Close() ?? Promise.resolve())
+            const teardownFailure = await Scenario.Attempt(() => this.server.Teardown(spec))
+            const cleanupFailure = closeFailure ?? teardownFailure
+            if (!failed && cleanupFailure !== undefined)
             {
-                await this.server.Teardown(spec)
+                throw cleanupFailure.Error
             }
-            catch (teardownError)
-            {
-                // A teardown failure must not mask the body's own error; with no earlier error it is the failure.
-                if (!failed)
-                {
-                    throw teardownError
-                }
-            }
+        }
+    }
+
+    private static async Attempt(step: () => Promise<void>): Promise<{ Error: unknown } | undefined>
+    {
+        try
+        {
+            await step()
+            return undefined
+        }
+        catch (error)
+        {
+            return { Error: error }
         }
     }
 }

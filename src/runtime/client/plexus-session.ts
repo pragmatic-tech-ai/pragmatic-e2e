@@ -37,8 +37,15 @@ export class PlexusSession
     public constructor(
         public readonly Environment: EnvironmentHandle,
         private readonly context: JourneyContext,
-        private readonly surface: IPlexusSurface)
+        private readonly surface: IPlexusSurface,
+        private readonly closer?: () => Promise<void>)
     {
+    }
+
+    /** Releases whatever process the launch left running (the Plexus window); safe to call once the body is done. */
+    public async Close(): Promise<void>
+    {
+        await this.closer?.()
     }
 
     public async OpenSolution(name: string): Promise<void>
