@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { OperatorApiClient } from '../../runtime/server/operator-api-client.js'
 import { ServerRuntime, type TenantOwnerCredentials } from '../../runtime/server/server-runtime.js'
 
 /** The env-var names the black-box console suite is pointed at a running backend by; secrets are only ever FILE paths. */
@@ -69,6 +70,14 @@ export class ConsoleTarget
     public async Operator(): Promise<ReturnType<ServerRuntime['Operator']>>
     {
         const operator = this.Platform().Operator()
+        await operator.Login(this.Value(ConsoleTargetEnv.OperatorEmail), this.Secret(ConsoleTargetEnv.OperatorPasswordFile))
+        return operator
+    }
+
+    /** An operator-signed-in client that can also read non-object JSON answers (a list route answers an array). */
+    public async OperatorJson(): Promise<OperatorApiClient>
+    {
+        const operator = new OperatorApiClient(this.Value(ConsoleTargetEnv.PlatformUrl))
         await operator.Login(this.Value(ConsoleTargetEnv.OperatorEmail), this.Secret(ConsoleTargetEnv.OperatorPasswordFile))
         return operator
     }
