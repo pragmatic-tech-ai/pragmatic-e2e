@@ -31,7 +31,7 @@ export class UndrivenSurface implements IPlexusSurface
 export class PlexusSession
 {
     private static readonly NotSignedIn = 'Plexus did not reach the signed-in state; recorded: '
-    private static readonly WrongEnvironment = 'Plexus selected a different environment than requested; recorded: '
+    private static readonly WrongEnvironment = 'the session was launched for a different environment; recorded: '
     private static readonly Nothing = '(nothing)'
 
     public constructor(
@@ -61,8 +61,11 @@ export class PlexusSession
         }
     }
 
-    /** Read-back: throws unless the environment the session targets is the one the context records as selected. */
-    public AssertEnvironmentSelected(): void
+    /**
+     * Asserts only that the launch REQUESTED this environment and Plexus signed in; it does not prove which environment
+     * Plexus selected (the leg never records that). The real selection read-back lands with the Task 7 spec work.
+     */
+    public AssertEnvironmentRequested(): void
     {
         this.AssertSignedIn()
         const recorded = this.context.Get(JourneyKeys.Environment)

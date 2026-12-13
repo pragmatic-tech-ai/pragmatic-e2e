@@ -11,6 +11,7 @@ import { OwnerSignIn, type IEngineCluster, type IEngineClusterSource } from '../
 import { JourneyIdentity } from '../../journey/live/journey-identity.js'
 import type { IPrivilegedReachSource, IProcessExecutor } from '../../journey/live/process-runner.js'
 import type { IJourneyClock } from '../../journey/waiter.js'
+import type { EnvironmentHandle } from './environment-handle.js'
 import type { Credentials } from './credentials.js'
 import type { ILegRunner } from './leg-runner.js'
 
@@ -18,6 +19,8 @@ import type { ILegRunner } from './leg-runner.js'
 class CredentialCluster implements IEngineCluster
 {
     private static readonly Encoding = 'utf8'
+    private static readonly TrailingNewlines = /[\r\n]+$/
+    private static readonly Blank = ''
 
     public constructor(private readonly credentials: Credentials)
     {
@@ -25,7 +28,8 @@ class CredentialCluster implements IEngineCluster
 
     public async Owner(): Promise<OwnerSignIn | undefined>
     {
-        const password = readFileSync(this.credentials.PasswordFile, CredentialCluster.Encoding)
+        // A trailing newline (an editor-written file) would be a wrong password.
+        const password = readFileSync(this.credentials.PasswordFile, CredentialCluster.Encoding).replace(CredentialCluster.TrailingNewlines, CredentialCluster.Blank)
         return new OwnerSignIn(this.credentials.OwnerEmail, password)
     }
 
@@ -67,24 +71,26 @@ export class PlexusLegRunner implements ILegRunner
 {
     private static readonly IdentityDomain = 'client-runtime.invalid'
     private static readonly SeedBytes = 32
-    private static readonly FixedEnvironment = 'the Plexus journey spec selects the fixed environment "%s"; the handle names: '
+    private static readonly FixedEnvironment = 'the Plexus journey spec selects the fixed environment '
 
-    public constructor(private readonly options: PlexusLegRunnerOptions, private readonly platformAddress: string, private readonly issuerCarriesPort: boolean)
+    private static readonly HandleNames = '; the handle names: '
+
+    public constructor(private readonly options: PlexusLegRunnerOptions)
     {
     }
 
-    public async Run(context: JourneyContext, credentials: Credentials): Promise<void>
+    public async Run(env: EnvironmentHandle, context: JourneyContext, credentials: Credentials): Promise<void>
     {
         const R = PlexusLegRunner
         const o = this.options
         const requested = context.Require(JourneyKeys.Environment)
         if (requested !== EnvironmentSetupLeg.Environment)
         {
-            throw new Error(R.FixedEnvironment.replace('%s', EnvironmentSetupLeg.Environment) + requested)
+            throw new Error(R.FixedEnvironment + EnvironmentSetupLeg.Environment + R.HandleNames + requested)
         }
         // The leg's identity parameter is unused by Run; the Owner sign-in comes from the credentials.
         const identity = new JourneyIdentity(JourneyPath.Hosted, R.IdentityDomain, randomBytes(R.SeedBytes).toString('hex'))
-        const leg = new PlexusLeg(new CredentialClusterSource(credentials), identity, o.Executor, o.Evidence, JourneyDependency.HostedPlacement, undefined, this.platformAddress, o.PlexusRepo, o.Reach, o.Clock, this.issuerCarriesPort)
+        const leg = new PlexusLeg(new CredentialClusterSource(credentials), identity, o.Executor, o.Evidence, JourneyDependency.HostedPlacement, undefined, env.PlatformAddress, o.PlexusRepo, o.Reach, o.Clock, env.IssuerCarriesPort)
         await leg.Run(context)
     }
 }

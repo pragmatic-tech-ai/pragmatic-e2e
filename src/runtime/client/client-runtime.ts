@@ -23,9 +23,9 @@ export class ClientRuntime
     }
 
     /** A runtime whose runner launches the real Plexus (Electron, under Xvfb on the hive) through the PlexusLeg. */
-    public static ForPlexus(options: PlexusLegRunnerOptions, env: EnvironmentHandle): ClientRuntime
+    public static ForPlexus(options: PlexusLegRunnerOptions): ClientRuntime
     {
-        return new ClientRuntime(new PlexusLegRunner(options, env.PlatformAddress, env.IssuerCarriesPort))
+        return new ClientRuntime(new PlexusLegRunner(options))
     }
 
     public async LaunchAgainst(env: EnvironmentHandle, creds: Credentials): Promise<PlexusSession>
@@ -36,7 +36,7 @@ export class ClientRuntime
         context.Set(JourneyKeys.IdpHost, env.IdpHost)
         context.Set(JourneyKeys.Tenant, env.Tenant)
         context.Set(JourneyKeys.Environment, env.Name)
-        await this.runner.Run(context, creds)
+        await this.runner.Run(env, context, creds)
         return new PlexusSession(env, context, this.surface)
     }
 }

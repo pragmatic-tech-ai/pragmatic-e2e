@@ -20,6 +20,17 @@ const Edge = 'https://agent.pragmatic-tech.ai'
 const Email = 'owner@acme.pragmatic-tech.ai'
 const Password = 'owner-initial-pw-123'
 
+class Vars
+{
+    public static readonly OwnerEmail = 'PLEXUS_E2E_OWNER_EMAIL'
+    public static readonly OwnerPasswordFile = 'PLEXUS_E2E_OWNER_PASSWORD_FILE'
+    public static readonly DesktopCaFile = 'PLEXUS_E2E_DESKTOP_CA_FILE'
+    public static readonly RealmIssuer = 'PLEXUS_E2E_REALM_ISSUER'
+    public static readonly PlatformAddress = 'PLEXUS_E2E_PLATFORM_ADDRESS'
+    public static readonly Environment = 'PLEXUS_JOURNEY_ENVIRONMENT'
+    public static readonly ConsoleAddress = 'PLEXUS_JOURNEY_CONSOLE_ADDRESS'
+}
+
 class Files
 {
     public readonly Folder = mkdtempSync(join(tmpdir(), 'client-runtime-test-'))
@@ -50,7 +61,7 @@ class RecordingRunner implements ILegRunner
     {
     }
 
-    public async Run(context: JourneyContext, credentials: Credentials): Promise<void>
+    public async Run(_env: EnvironmentHandle, context: JourneyContext, credentials: Credentials): Promise<void>
     {
         const keys = [JourneyKeys.ConsoleUrl, JourneyKeys.ConsoleHost, JourneyKeys.IdpHost, JourneyKeys.Tenant, JourneyKeys.Environment]
         this.Seen = { Values: Object.fromEntries(keys.map(key => [key, context.Get(key)])), Credentials: credentials }
@@ -74,8 +85,8 @@ class FakeExecutor implements IProcessExecutor
     public async Execute(_program: string, _argv: readonly string[], options: ProcessOptions | undefined): Promise<ProcessResult>
     {
         this.Env = options!.Env
-        this.PasswordText = readFileSync(this.Env['PLEXUS_E2E_OWNER_PASSWORD_FILE']!, 'utf8')
-        this.CaText = readFileSync(this.Env['PLEXUS_E2E_DESKTOP_CA_FILE']!, 'utf8')
+        this.PasswordText = readFileSync(this.Env[Vars.OwnerPasswordFile]!, 'utf8')
+        this.CaText = readFileSync(this.Env[Vars.DesktopCaFile]!, 'utf8')
         return new ProcessResult(0, 'ok', '')
     }
 }
@@ -112,7 +123,7 @@ describe('client runtime', () =>
             })
             assert.equal(runner.Seen!.Credentials.PasswordFile, files.PasswordFile)
             session.AssertSignedIn()
-            session.AssertEnvironmentSelected()
+            session.AssertEnvironmentRequested()
         }
         finally
         {
@@ -127,7 +138,7 @@ describe('client runtime', () =>
         {
             const session = await new ClientRuntime(new RecordingRunner(false)).LaunchAgainst(handle(), files.Credentials())
             assert.throws(() => session.AssertSignedIn(), /did not reach the signed-in state/)
-            assert.throws(() => session.AssertEnvironmentSelected(), /did not reach the signed-in state/)
+            assert.throws(() => session.AssertEnvironmentRequested(), /did not reach the signed-in state/)
         }
         finally
         {
@@ -154,7 +165,7 @@ describe('client runtime', () =>
         try
         {
             const other = new EnvironmentHandle('staging', ConsoleUrl, Issuer, Edge)
-            const runner = new PlexusLegRunner(new PlexusLegRunnerOptions('/repos/plexus', new FakeExecutor(), new Evidence(files.Folder, new EvidenceFilter([], [])), undefined, new NoSleep()), Edge, false)
+            const runner = new PlexusLegRunner(new PlexusLegRunnerOptions('/repos/plexus', new FakeExecutor(), new Evidence(files.Folder, new EvidenceFilter([], [])), undefined, new NoSleep()))
             await assert.rejects(new ClientRuntime(runner).LaunchAgainst(other, files.Credentials()), /fixed environment/)
         }
         finally
@@ -169,16 +180,38 @@ describe('client runtime', () =>
         try
         {
             const executor = new FakeExecutor()
-            const runner = new PlexusLegRunner(new PlexusLegRunnerOptions('/repos/plexus', executor, new Evidence(files.Folder, new EvidenceFilter([], [])), undefined, new NoSleep()), Edge, false)
+            const runner = new PlexusLegRunner(new PlexusLegRunnerOptions('/repos/plexus', executor, new Evidence(files.Folder, new EvidenceFilter([], [])), undefined, new NoSleep()))
             const session = await new ClientRuntime(runner).LaunchAgainst(handle(), files.Credentials())
-            assert.equal(executor.Env['PLEXUS_E2E_REALM_ISSUER'], Issuer)
-            assert.equal(executor.Env['PLEXUS_E2E_OWNER_EMAIL'], Email)
-            assert.equal(executor.Env['PLEXUS_JOURNEY_ENVIRONMENT'], EnvironmentSetupLeg.Environment)
-            assert.equal(executor.Env['PLEXUS_JOURNEY_CONSOLE_ADDRESS'], ConsoleUrl)
+            assert.equal(executor.Env[Vars.RealmIssuer], Issuer)
+            assert.equal(executor.Env[Vars.OwnerEmail], Email)
+            assert.equal(executor.Env[Vars.Environment], EnvironmentSetupLeg.Environment)
+            assert.equal(executor.Env[Vars.ConsoleAddress], ConsoleUrl)
             assert.equal(executor.PasswordText, Password)
             assert.equal(executor.CaText, 'PEM-BODY')
             assert.ok(!Object.values(executor.Env).includes(Password), 'the password is never an environment value')
-            session.AssertEnvironmentSelected()
+            session.AssertEnvironmentRequested()
+        }
+        finally
+        {
+            files.Dispose()
+        }
+    })
+
+    it('uses the per-launch platform edge, a ported issuer, and trims a newline from the password file', async () =>
+    {
+        const files = new Files()
+        try
+        {
+            writeFileSync(files.PasswordFile, Password + '\n')
+            const executor = new FakeExecutor()
+            const runtime = new ClientRuntime(new PlexusLegRunner(new PlexusLegRunnerOptions('/repos/plexus', executor, new Evidence(files.Folder, new EvidenceFilter([], [])), undefined, new NoSleep())))
+            await runtime.LaunchAgainst(handle(), files.Credentials())
+            assert.equal(executor.Env[Vars.PlatformAddress], Edge)
+            assert.equal(executor.PasswordText, Password, 'the newline is trimmed before the leg hands Plexus the password')
+            const ported = new EnvironmentHandle(EnvironmentSetupLeg.Environment, ConsoleUrl, 'https://idp-acme.hives.pragmatic-tech.ai:28444/realms/acme', 'https://other-edge.example')
+            await runtime.LaunchAgainst(ported, files.Credentials())
+            assert.equal(executor.Env[Vars.PlatformAddress], 'https://other-edge.example')
+            assert.equal(executor.Env[Vars.RealmIssuer], ported.RealmIssuer)
         }
         finally
         {
