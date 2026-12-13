@@ -10,7 +10,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { NodeExecFile, type IExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import { DevCa } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
-import { OperatorApiClient } from '../live-loop/operator-api-client.js'
+import { OperatorApiClient, type ApiAnswer } from '../runtime/server/operator-api-client.js'
 import { ProcessTree } from '../live-loop/process-tree.js'
 import { CustomerApiLink } from '@pragmatic-tech-ai/pragmatic-customer-api-contract'
 import { CustomerCallAuthenticator } from '@pragmatic-tech-ai/pragmatic-entitlements-contract'
@@ -28,7 +28,7 @@ import {
 export interface IHostRouteApi
 {
     Login(email: string, password: string): Promise<void>
-    Call(method: string, path: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> | undefined }>
+    Call(method: string, path: string, body?: unknown): Promise<ApiAnswer>
     CallJson(method: string, path: string, body?: unknown): Promise<{ status: number; json: unknown }>
 }
 

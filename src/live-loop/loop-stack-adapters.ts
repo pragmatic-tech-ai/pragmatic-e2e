@@ -2,169 +2,17 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createConnection } from 'node:net'
 import { dirname, join } from 'node:path'
-import type { CreateAccountParams, GrantMutationDto, SecurityCatalogDto, SecurityModelDto } from '@pragmatic-tech-ai/pragmatic-protocol'
-import { type PromotionResultDto, type EnvType, type Template, EnvironmentWorkloadFactory, K8sManifestBuilder, NetPortProbe, PortAllocator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EnvironmentWorkloadFactory, K8sManifestBuilder, NetPortProbe, PortAllocator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
 import { type IExecFile, NodeExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import type { LiveLoopStackDescriptor } from './live-loop-stack.js'
-import type { ILoopComposition, ILoopDatabase, ILoopEnvironments, ILoopGraphs, ILoopReach, LoopEnvironment } from './loop-orchestrator.js'
-import { type ApiAnswer } from './operator-api-client.js'
+import type { ILoopComposition, ILoopDatabase, ILoopReach } from './loop-orchestrator.js'
+import { LoopApiAnswers, type ILoopApi } from '../runtime/server/loop-api.js'
+import { LazyOwnerApi } from '../runtime/server/lazy-owner-api.js'
+import { StackLoopGraphs, TenantApiLoopEnvironments, type ILoopEnvironments, type ILoopGraphs } from '../runtime/server/loop-environments.js'
 import { ProcessTree } from './process-tree.js'
-import { TenantOwnerSession } from './tenant-owner-session.js'
 
-/** A JSON API answering `ApiAnswer`s: the owner's tenant API session or the operator API. */
-export interface ILoopApi
-{
-    Call(method: string, path: string, body?: unknown): Promise<ApiAnswer>
-}
-
-/** Turns a non-success answer into an error naming the operation, the status and the server's own error text (never a secret). */
-export class LoopApiAnswers
-{
-    private static readonly ErrorKey = 'error'
-    private static readonly FailedSuffix = ' failed: status '
-    private static readonly DetailSep = ': '
-    private static readonly SuccessFloor = 200
-    private static readonly SuccessCeiling = 300
-
-    public static Require(answer: ApiAnswer, operation: string): ApiAnswer
-    {
-        const A = LoopApiAnswers
-        if (answer.status >= A.SuccessFloor && answer.status < A.SuccessCeiling)
-        {
-            return answer
-        }
-        const error = answer.body?.[A.ErrorKey]
-        throw new Error(operation + A.FailedSuffix + String(answer.status) + (typeof error === 'string' ? A.DetailSep + error : ''))
-    }
-}
-
-/** The tenant owner's environment operations over the tenant API. */
-export class TenantApiLoopEnvironments implements ILoopEnvironments
-{
-    private static readonly EnvironmentsPath = '/tenant-api/environments'
-    private static readonly AdminSegment = '/admin/'
-    private static readonly AccountsLeaf = 'accounts'
-    private static readonly GrantsLeaf = 'grants'
-    private static readonly SecurityModelLeaf = 'security-model'
-    private static readonly SecurityCatalogLeaf = 'security-catalog'
-    private static readonly MethodGet = 'GET'
-    private static readonly MethodPost = 'POST'
-    private static readonly MethodPut = 'PUT'
-    private static readonly MethodDelete = 'DELETE'
-    private static readonly StatusNotFound = 404
-    private static readonly OpCreate = 'environment create'
-    private static readonly OpDelete = 'environment delete'
-    private static readonly OpAccount = 'account create'
-    private static readonly OpGrant = 'role grant'
-    private static readonly OpGetModel = 'security setting read'
-    private static readonly OpSetModel = 'security setting write'
-    private static readonly OpCatalog = 'security catalog read'
-    private static readonly MissingBody = ' answered without a body'
-
-    public constructor(private readonly owner: ILoopApi)
-    {
-    }
-
-    public async Create(name: string, template: Template, type: EnvType): Promise<LoopEnvironment>
-    {
-        const E = TenantApiLoopEnvironments
-        const answer = LoopApiAnswers.Require(await this.owner.Call(E.MethodPost, E.EnvironmentsPath, { name, template, type }), E.OpCreate)
-        const body = answer.body
-        if (body === undefined)
-        {
-            throw new Error(E.OpCreate + E.MissingBody)
-        }
-        return { name: String(body.name), environmentId: String(body.environmentId), status: String(body.status) }
-    }
-
-    public async Delete(name: string): Promise<boolean>
-    {
-        const E = TenantApiLoopEnvironments
-        const answer = await this.owner.Call(E.MethodDelete, E.EnvironmentsPath + '/' + encodeURIComponent(name))
-        if (answer.status === E.StatusNotFound)
-        {
-            return false
-        }
-        LoopApiAnswers.Require(answer, E.OpDelete)
-        return true
-    }
-
-    public async AdminCreateAccount(name: string, params: CreateAccountParams): Promise<void>
-    {
-        const E = TenantApiLoopEnvironments
-        LoopApiAnswers.Require(await this.owner.Call(E.MethodPost, this.AdminPath(name, E.AccountsLeaf), params), E.OpAccount)
-    }
-
-    public async AdminGrantRole(name: string, mutation: GrantMutationDto): Promise<void>
-    {
-        const E = TenantApiLoopEnvironments
-        LoopApiAnswers.Require(await this.owner.Call(E.MethodPost, this.AdminPath(name, E.GrantsLeaf), mutation), E.OpGrant)
-    }
-
-    public async AdminGetSecurityModel(name: string): Promise<SecurityModelDto | undefined>
-    {
-        const E = TenantApiLoopEnvironments
-        const answer = LoopApiAnswers.Require(await this.owner.Call(E.MethodGet, this.AdminPath(name, E.SecurityModelLeaf)), E.OpGetModel)
-        return answer.body as SecurityModelDto | undefined
-    }
-
-    public async AdminSetSecurityModel(name: string, securityModel: SecurityModelDto): Promise<void>
-    {
-        const E = TenantApiLoopEnvironments
-        LoopApiAnswers.Require(await this.owner.Call(E.MethodPut, this.AdminPath(name, E.SecurityModelLeaf), { securityModel }), E.OpSetModel)
-    }
-
-    public async AdminGetSecurityCatalog(name: string): Promise<SecurityCatalogDto>
-    {
-        const E = TenantApiLoopEnvironments
-        const answer = LoopApiAnswers.Require(await this.owner.Call(E.MethodGet, this.AdminPath(name, E.SecurityCatalogLeaf)), E.OpCatalog)
-        if (answer.body === undefined)
-        {
-            throw new Error(E.OpCatalog + E.MissingBody)
-        }
-        return answer.body as unknown as SecurityCatalogDto
-    }
-
-    private AdminPath(name: string, leaf: string): string
-    {
-        return TenantApiLoopEnvironments.EnvironmentsPath + '/' + encodeURIComponent(name) + TenantApiLoopEnvironments.AdminSegment + leaf
-    }
-}
-
-/** The owner creates the dev graph and promotes it, both over the hive's tenant API (C5.3: the hosted path, never the platform operator). */
-export class StackLoopGraphs implements ILoopGraphs
-{
-    private static readonly TenantEnvironmentsPath = '/tenant-api/environments'
-    private static readonly GraphsSegment = '/graphs'
-    private static readonly PromoteSegment = '/promote'
-    private static readonly MethodPost = 'POST'
-    private static readonly OpGraphCreate = 'graph create'
-    private static readonly OpPromote = 'promote'
-    private static readonly MissingBody = ' answered without a body'
-
-    public constructor(private readonly owner: ILoopApi)
-    {
-    }
-
-    public async Create(envName: string, name: string, description: string): Promise<void>
-    {
-        const G = StackLoopGraphs
-        const path = G.TenantEnvironmentsPath + '/' + encodeURIComponent(envName) + G.GraphsSegment
-        LoopApiAnswers.Require(await this.owner.Call(G.MethodPost, path, { name, description }), G.OpGraphCreate)
-    }
-
-    public async Promote(sourceEnv: string, graphName: string, targetEnv: string): Promise<PromotionResultDto>
-    {
-        const G = StackLoopGraphs
-        const path = G.TenantEnvironmentsPath + '/' + encodeURIComponent(sourceEnv) + G.GraphsSegment + '/' + encodeURIComponent(graphName) + G.PromoteSegment
-        const answer = LoopApiAnswers.Require(await this.owner.Call(G.MethodPost, path, { targetEnv }), G.OpPromote)
-        if (answer.body === undefined)
-        {
-            throw new Error(G.OpPromote + G.MissingBody)
-        }
-        return answer.body as unknown as PromotionResultDto
-    }
-}
+export { LoopApiAnswers, LazyOwnerApi, StackLoopGraphs, TenantApiLoopEnvironments }
+export type { ILoopApi }
 
 /**
  * SQL through `psql` in the environment's Postgres pod (`kubectl exec`), as the database's own user; the statement is passed as
@@ -333,39 +181,6 @@ export class PortForwardLoopReach implements ILoopReach
             })
             socket.once(R.ErrorEvent, () => resolve(false))
         })
-    }
-}
-
-/** The owner's tenant API, signed in on first use (one browser per orchestrator process). */
-export class LazyOwnerApi implements ILoopApi
-{
-    private session: Promise<TenantOwnerSession> | undefined
-
-    public constructor(private readonly origin: string, private readonly email: string, private readonly password: string)
-    {
-    }
-
-    public async Call(method: string, path: string, body?: unknown): Promise<ApiAnswer>
-    {
-        this.session ??= TenantOwnerSession.Open(this.origin, this.email, this.password)
-        return (await this.session).Call(method, path, body)
-    }
-
-    /** Never throws: a sign-in that failed was already reported (redacted) by the caller, and Close must not re-raise it raw. */
-    public async Close(): Promise<void>
-    {
-        if (this.session === undefined)
-        {
-            return
-        }
-        try
-        {
-            await (await this.session).Close()
-        }
-        catch
-        {
-            // the sign-in failed, or the browser is already gone
-        }
     }
 }
 

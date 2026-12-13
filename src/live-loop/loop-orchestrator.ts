@@ -16,8 +16,9 @@
 import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { CreateAccountParams, GrantMutationDto, SecurityCatalogDto, SecurityModelDto } from '@pragmatic-tech-ai/pragmatic-protocol'
-import { BundleBuilder, type PromotionResultDto, EnvStatus, EnvType, Template } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { BundleBuilder } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EnvStatus, EnvType, Template } from '../runtime/wire/wire-types.js'
+import type { ILoopEnvironments, ILoopGraphs, LoopEnvironment } from '../runtime/server/loop-environments.js'
 import { RuntimeReaderSecurity } from '../../repos/pragmatic-platform-admin/src/runtime-reader-security.js'
 import { LiveLoopStack } from './live-loop-stack.js'
 import { LoopStackComposition } from './loop-stack-adapters.js'
@@ -92,33 +93,7 @@ export interface ILoopLogger
     Log(message: string): void
 }
 
-/** What the orchestrator needs of a created environment. */
-export interface LoopEnvironment
-{
-    name: string
-    environmentId: string
-    status: string
-}
-
-/** The tenant owner's environment operations (the tenant API). */
-export interface ILoopEnvironments
-{
-    Create(name: string, template: Template, type: EnvType): Promise<LoopEnvironment>
-    /** True when the environment existed and was deleted; false when there was none. */
-    Delete(name: string): Promise<boolean>
-    AdminCreateAccount(name: string, params: CreateAccountParams): Promise<void>
-    AdminGrantRole(name: string, mutation: GrantMutationDto): Promise<void>
-    AdminGetSecurityModel(name: string): Promise<SecurityModelDto | undefined>
-    AdminSetSecurityModel(name: string, securityModel: SecurityModelDto): Promise<void>
-    AdminGetSecurityCatalog(name: string): Promise<SecurityCatalogDto>
-}
-
-/** Graph create (the owner) and promote (the operator). */
-export interface ILoopGraphs
-{
-    Create(envName: string, name: string, description: string): Promise<void>
-    Promote(sourceEnv: string, graphName: string, targetEnv: string): Promise<PromotionResultDto>
-}
+export type { ILoopEnvironments, ILoopGraphs, LoopEnvironment }
 
 /** Runs SQL against an environment's provisioned Postgres; returns the affected-row count of the last statement. */
 export interface ILoopDatabase
