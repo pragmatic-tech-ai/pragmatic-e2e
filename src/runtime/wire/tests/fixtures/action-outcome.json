@@ -1,0 +1,4 @@
+{
+  "status": "queued",
+  "approval": { "id": "ap_1", "status": "pending", "action": "platform.tenants.suspend", "expiresAt": "2026-12-13T00:00:00.000Z", "link": "https://admin.pragmatic-tech.ai/approvals/ap_1" }
+}

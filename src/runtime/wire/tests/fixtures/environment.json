@@ -1,0 +1,14 @@
+{
+  "name": "prod",
+  "template": "runtime-postgres",
+  "type": "runtime",
+  "environmentId": "env-prod",
+  "hiveId": "hvzrxjiy47yk",
+  "tenantId": "tn-1",
+  "hostPort": 4100,
+  "status": "running",
+  "createdAt": "2026-10-28T00:00:00.000Z",
+  "httpUrl": "http://localhost:4100",
+  "wsUrl": "ws://localhost:4100/env-prod",
+  "idpBaseDomain": "apps.example.com"
+}
