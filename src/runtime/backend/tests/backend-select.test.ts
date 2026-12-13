@@ -49,7 +49,7 @@ describe('KindStackBackend', () =>
 {
     it('maps the stack descriptor to the handle and credentials, and tears the stack down', async () =>
     {
-        const stack = new FakeStack({ platformAddress: Edge, tenantPlaneOrigin: ConsoleUrl, ownerEmail: 'o@x.test', ownerPasswordFile: '/p/pw', idpCaFile: '/p/idp', realmIssuer: Issuer, desktopCaFile: '/p/ca' })
+        const stack = new FakeStack({ platformAddress: Edge, tenantPlaneOrigin: ConsoleUrl, ownerEmail: 'o@x.test', ownerPasswordFile: '/p/pw', kubeContext: 'kind-pragmatic-hosted-plc7', idpCaFile: '/p/idp', realmIssuer: Issuer, desktopCaFile: '/p/ca' })
         const backend = new KindStackBackend(stack, 'journey')
         const out = await backend.Provision()
         assert.equal(out.handle.Name, 'journey')

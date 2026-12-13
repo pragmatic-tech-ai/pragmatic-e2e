@@ -13,6 +13,9 @@ export class StandingHiveEnv
     public static readonly OwnerEmail = 'E2E_STANDING_OWNER_EMAIL'
     public static readonly PasswordFile = 'E2E_STANDING_PASSWORD_FILE'
     public static readonly CaFile = 'E2E_STANDING_CA_FILE'
+    /** Optional: the deployed app's origin and the runtime WebSocket (the standing backend has no kube access to open a reach). */
+    public static readonly AppUrl = 'E2E_STANDING_APP_URL'
+    public static readonly RuntimeWsUrl = 'E2E_STANDING_RUNTIME_WS_URL'
 }
 
 /** Points at an existing hive (e.g. pragmatic-dev); credentials are file paths handed straight to `Credentials`. */
@@ -33,7 +36,7 @@ export class StandingHiveBackend implements IBackendProvider
         const caFile = this.RequireFile(E.CaFile)
         const name = this.env[E.EnvironmentName]?.trim() || StandingHiveBackend.DefaultEnvironmentName
         return {
-            handle: new EnvironmentHandle(name, this.Require(E.ConsoleUrl), this.Require(E.RealmIssuer), this.Require(E.PlatformAddress)),
+            handle: new EnvironmentHandle(name, this.Require(E.ConsoleUrl), this.Require(E.RealmIssuer), this.Require(E.PlatformAddress), this.env[E.AppUrl]?.trim() ?? '', this.env[E.RuntimeWsUrl]?.trim() ?? ''),
             creds: new Credentials(this.Require(E.OwnerEmail), passwordFile, caFile),
         }
     }

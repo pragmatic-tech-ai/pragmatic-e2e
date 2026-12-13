@@ -8,6 +8,8 @@ export class EnvironmentHandle
     private static readonly BadIssuer = 'the realm issuer must be an https URL ending in /realms/<tenant>: '
     private static readonly HttpsProtocol = 'https:'
     private static readonly PathSeparator = '/'
+    private static readonly NoAppUrl = 'this environment handle has no app url (no per-environment reach was opened for it)'
+    private static readonly NoRuntimeWsUrl = 'this environment handle has no runtime websocket url (no per-environment reach was opened for it)'
 
     public constructor(
         /** The environment to select in Plexus's contribute targets. */
@@ -17,9 +19,39 @@ export class EnvironmentHandle
         /** The tenant realm's issuer, `https://<idp host>[:port]/realms/<tenant>`. */
         public readonly RealmIssuer: string,
         /** The platform edge Plexus is pointed at. */
-        public readonly PlatformAddress: string)
+        public readonly PlatformAddress: string,
+        /** The per-environment runtime origin (where the deployed app is served); empty until a reach is opened. */
+        private readonly appUrl: string = '',
+        /** The per-environment runtime WebSocket (`ws[s]://host/?environment=<id>`); empty until a reach is opened. */
+        private readonly runtimeWsUrl: string = '')
     {
         this.Issuer()
+    }
+
+    /** The deployed app's origin in this environment; throws when no reach was opened for the handle. */
+    public get AppUrl(): string
+    {
+        if (this.appUrl === '')
+        {
+            throw new Error(EnvironmentHandle.NoAppUrl)
+        }
+        return this.appUrl
+    }
+
+    /** The environment's runtime WebSocket; throws when no reach was opened for the handle. */
+    public get RuntimeWsUrl(): string
+    {
+        if (this.runtimeWsUrl === '')
+        {
+            throw new Error(EnvironmentHandle.NoRuntimeWsUrl)
+        }
+        return this.runtimeWsUrl
+    }
+
+    /** The same handle plus its per-environment runtime endpoint. */
+    public WithEndpoint(appUrl: string, runtimeWsUrl: string): EnvironmentHandle
+    {
+        return new EnvironmentHandle(this.Name, this.ConsoleUrl, this.RealmIssuer, this.PlatformAddress, appUrl, runtimeWsUrl)
     }
 
     public get ConsoleHost(): string

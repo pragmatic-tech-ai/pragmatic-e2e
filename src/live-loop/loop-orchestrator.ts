@@ -17,6 +17,7 @@ import { randomBytes } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EnvStatus, EnvType, Template } from '../runtime/wire/wire-types.js'
+import { RuntimeEndpoint } from '../runtime/server/runtime-endpoint.js'
 import type { ILoopEnvironments, ILoopGraphs, LoopEnvironment } from '../runtime/server/loop-environments.js'
 import { RuntimeReaderSecurity } from '../../repos/pragmatic-platform-admin/src/runtime-reader-security.js'
 import { LiveLoopStack } from './live-loop-stack.js'
@@ -143,11 +144,6 @@ export class LoopOrchestrator
     private static readonly RuntimeEnvName = 'loop-rt'
     private static readonly DefaultGraphName = 'loop-graph'
     private static readonly GraphDescription = 'live-loop e2e graph'
-    private static readonly HttpScheme = 'http:'
-    private static readonly WsScheme = 'ws:'
-    private static readonly WssScheme = 'wss:'
-    private static readonly AuthoritySep = '//'
-    private static readonly WsEnvironmentQuery = '/?environment='
     private static readonly ViewerRole = 'Viewer'
     private static readonly RealmKind = 'Realm'
     private static readonly ReaderPrincipal = 'loop-reader'
@@ -270,9 +266,7 @@ export class LoopOrchestrator
     /** The environment server's WebSocket for an http origin: same host and port, ws scheme, `/?environment=<id>`. */
     public static WsUrlOf(httpOrigin: string, environmentId: string): string
     {
-        const L = LoopOrchestrator
-        const url = new URL(httpOrigin)
-        return (url.protocol === L.HttpScheme ? L.WsScheme : L.WssScheme) + L.AuthoritySep + url.host + L.WsEnvironmentQuery + environmentId
+        return RuntimeEndpoint.WsUrlOf(httpOrigin, environmentId)
     }
 
     /** Promotes a dev graph into the EXISTING runtime env (never creates it); re-runnable: each call replaces the promoted content. */

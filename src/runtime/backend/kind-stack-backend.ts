@@ -1,5 +1,8 @@
 import { Credentials } from '../client/credentials.js'
 import { EnvironmentHandle } from '../client/environment-handle.js'
+import { dirname } from 'node:path'
+import { PortForwardLoopReach } from '../../live-loop/loop-stack-adapters.js'
+import type { IEnvironmentReach } from '../scenario.js'
 import type { BackendEnvironment, IBackendProvider } from './backend-provider.js'
 
 /** The slice of the live-loop descriptor (`LiveLoopStackDescriptor`) this backend maps; addresses and secret FILE paths only. */
@@ -9,6 +12,8 @@ export interface KindStackDescriptor
     tenantPlaneOrigin: string
     ownerEmail: string
     ownerPasswordFile: string
+    /** The placement's kube context; the per-environment reach port-forwards through it. */
+    kubeContext: string
     idpCaFile: string
     realmIssuer?: string
     desktopCaFile?: string
@@ -94,5 +99,12 @@ export class KindStackBackend implements IBackendProvider
     public async Teardown(): Promise<void>
     {
         await this.stack.Down()
+    }
+
+    /** The per-environment reach over the running stack: port-forwards via the descriptor's kube context, recording beside the owner password file. */
+    public async ReadReach(): Promise<IEnvironmentReach>
+    {
+        const d = await this.stack.ReadDescriptor()
+        return new PortForwardLoopReach(d.kubeContext, dirname(d.ownerPasswordFile))
     }
 }
