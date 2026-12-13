@@ -7,7 +7,11 @@ export interface ISyncedGroupClient
     /**
      * Makes `members` the full injected membership of the IdP group `group` in `env` (the tenant owner, Admin-gated; an empty list
      * removes the group). A team linked to the group via `idpGroups` then takes them as Synced members, so the roles assigned to
-     * that team apply to them. Resolves once the environment acknowledged it.
+     * that team apply to them. Resolves once the environment acknowledged it; the change is live immediately.
+     *
+     * ENVIRONMENT-WIDE EFFECT: injected groups are only honoured on an authoritative IdP directory, so once ANY group is injected
+     * the environment's directory counts as authoritative and claim-based (sign-in group) team membership stops applying to EVERY
+     * team in that environment, not just the injected group's team. Tests that mix claim-based and injected groups must inject.
      */
     Inject(env: string, group: string, members: readonly string[]): Promise<void>
 }
