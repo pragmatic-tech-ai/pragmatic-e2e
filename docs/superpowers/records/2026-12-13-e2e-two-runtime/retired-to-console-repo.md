@@ -14,3 +14,9 @@
 | tenant-oidc-clients.test.ts:355-368 | A fresh TenantOidcClients over the same stores reuses the secret and registers once more (in-process store + recording admin client) | pragmatic-tenant-admin |
 | tenant-oidc-clients.test.ts:370-396 | Missing stored secret mints a fresh one; corrupt rotatedAt counts as aged (Registry.Put state injection) | pragmatic-tenant-admin |
 | tenant-oidc-clients.test.ts:435-446 | Failed IdP registration (ThrowingAdminClient) rejects without the secret in the error | pragmatic-tenant-admin |
+| http-rollout-client.test.ts:153-157 | HttpRolloutClient throws RolloutUnavailableError when the channel is unreachable (dead port) | pragmatic-tenant-admin (tenant-api/http-rollout-client) |
+| http-rollout-client.test.ts:160-186 | Request shape: bearer only in Authorization header, adopt POST/status GET routes, hive id URL-encoded (StubChannel fake HTTP server as subject) | pragmatic-tenant-admin |
+| http-rollout-client.test.ts:188-201 | 5xx maps to RolloutUnavailableError without leaking body/token (StubChannel) | pragmatic-tenant-admin |
+| http-rollout-client.test.ts:203-218 | Client refuses a call for a hive other than the bound one, sending nothing (StubChannel) | pragmatic-tenant-admin |
+| http-rollout-client.test.ts:220-234 | Malformed 200 payload -> RolloutUnavailableError for manifests/status (StubChannel) | pragmatic-tenant-admin |
+| http-rollout-client.test.ts:237-323 | LedgerFor: parse + limit URL, reject malformed/bad-action/bad-hive elements, other-hive refusal, field reprojection dropping tenantId/id, NaN limit clamp (StubChannel) | pragmatic-tenant-admin |

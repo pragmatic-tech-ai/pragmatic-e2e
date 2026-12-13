@@ -17,6 +17,12 @@ export class ConsoleTargetEnv
     /** A throwaway tenant the owner credentials sign in to; the suite deletes it. */
     public static readonly DisposableTenantId = 'E2E_CONSOLES_DISPOSABLE_TENANT_ID'
     public static readonly DisposableTenantUrl = 'E2E_CONSOLES_DISPOSABLE_TENANT_URL'
+    /** The hive-initiated agent channel (`/agent/hives/<id>/...`) base URL, the hive it is bound to, and the file holding that hive's bearer. */
+    public static readonly AgentChannelUrl = 'E2E_CONSOLES_AGENT_CHANNEL_URL'
+    public static readonly RolloutHiveId = 'E2E_CONSOLES_ROLLOUT_HIVE_ID'
+    public static readonly RolloutHiveTokenFile = 'E2E_CONSOLES_ROLLOUT_HIVE_TOKEN_FILE'
+    /** A version already published to the platform's release channel, which the suite gates to TenantId and adopts. */
+    public static readonly RolloutVersion = 'E2E_CONSOLES_ROLLOUT_VERSION'
 }
 
 /** Where the console suite finds its backend; read from the environment, never constructing a console in-process. */
