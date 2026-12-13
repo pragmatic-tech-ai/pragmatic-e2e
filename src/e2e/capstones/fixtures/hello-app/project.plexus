@@ -1,5 +1,5 @@
 {
-  "type": "architecture",
+  "type": "application",
   "name": "hello-app",
   "version": 1,
   "id": "hello-app",
