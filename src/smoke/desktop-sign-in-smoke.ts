@@ -1,17 +1,26 @@
 /**
- * GATED live smoke for the Plexus desktop sign-in + relay surface. NOT a *.test.ts and NOT in any test glob.
+ * GATED live PROBE smoke for the Plexus desktop sign-in + relay surface. NOT a *.test.ts and NOT in any test glob.
  *
- *   npx tsx src/smoke/desktop-sign-in-smoke.ts [--owner-password-file PATH] [--cluster]
+ *   npx tsx src/smoke/desktop-sign-in-smoke.ts
  *
- * Part (a), always: HTTP checks against a RUNNING control plane (operator listener http://localhost:7000, tenant plane
+ * Probe-only (migrate-and-retire ruling): it no longer composes KubectlCli / ClusterTunnelPool / EnvironmentEndpoints /
+ * EnvironmentService / UserSeeder / AdminProxy / WsAdminConnector in-process (that composition was the subject under test
+ * and belongs to pragmatic-platform-admin / pragmatic-tenant-admin; see retired-to-console-repo.md).
+ *
+ * Plain HTTP checks against a RUNNING control plane (operator listener http://localhost:7000, tenant plane
  * http://127.0.0.1:7002; override with PRAGMATIC_SMOKE_OPERATOR_URL / PRAGMATIC_SMOKE_TENANT_URL): desktop discovery
  * (found / unknown / Origin refused), sign-in begin (authorize URL), and the unauthenticated refusals of targets and the
- * relay upgrade. The full browser-less login + relay leg runs only when --owner-password-file is given (the file holds
- * the tenant Owner's password; it is read, never printed).
+ * relay upgrade. The owner email is discovered from the e2e-owned platform data dir (registry.json + tenants.json) ONLY
+ * when E2E_DESKTOP_DATA_DIR_PROBE is set (a local stack); otherwise E2E_CONSOLES_OWNER_EMAIL names it; with neither, the
+ * owner-dependent checks are a named skip (a remote server has no readable data dir).
  *
- * Part (b), --cluster: composes the real KubectlCli / ClusterTunnelPool / EnvironmentEndpoints / EnvironmentService over
- * the hive data root in-process, mints a maker token for the in-cluster Development env and exercises it over the
- * environment's own socket: graph list works, a graph method outside the maker scope is refused with the scope error.
+ * Platform-admin API half (only when the E2E_CONSOLES_* platform + operator variables of console-target.ts are set): the
+ * target environment is present in the operator list `GET /api/environments` (route grounded on
+ * src/e2e/consoles/tests/environment-service.test.ts).
+ *
+ * Named skips: the desktop sign-in flow itself (IdP login, complete, relay graph list/delete, sign-out; class b, handed to
+ * the Task 10 client runtime) and the maker-token mint + scope probe (needs a maker-token issue endpoint; the mint lived in
+ * the in-process EnvironmentService).
  *
  * Only statuses and counts are printed: never tokens, passwords, emails or secret content.
  */
@@ -20,75 +29,46 @@ import { readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { PragmaticClient } from '@pragmatic-tech-ai/pragmatic-protocol'
 import { DevStackFolders } from '../dev/dev-stack-folders.js'
-import { DockerEnv } from '../../repos/pragmatic-platform-admin/src/environments/seed/docker.js'
-import { DevPlatformImages } from '../../repos/pragmatic-platform-admin/src/platform-images.js'
-import { ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { UserSeeder, AdminProxy, WsAdminConnector, ClusterTunnelPool, BundleBuilderAdapter, UserSeederAdapter, EnvironmentEndpoints, EnvironmentPlacement, EnvironmentRegistry, EnvironmentRuntimeResolver, DockerEnvironmentRuntime, EnvironmentService, IdpAdminClient, InClusterEnvironmentRuntime, NetPortProbe, PortAllocator } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import { ClientRegistry } from '../../repos/pragmatic-platform-admin/src/client-registry.js'
-import { DockerEnvAdapter } from '../../repos/pragmatic-platform-admin/src/docker-env-port.js'
-import { DockerIdpDriver } from '../../repos/pragmatic-platform-admin/src/docker-idp-driver.js'
-import { PlatformHiveOrchestratorFactory } from '../../repos/pragmatic-platform-admin/src/platform-hive-orchestrator-factory.js'
-import { HiveRegistry } from '../../repos/pragmatic-platform-admin/src/hive-registry.js'
-import { ExecFileDockerExec, IdpContainerEnv } from '../../repos/pragmatic-platform-admin/src/idp-container-env.js'
-import { IdpRegistry } from '../../repos/pragmatic-platform-admin/src/idp-registry.js'
-import { IdpService } from '../../repos/pragmatic-platform-admin/src/idp-service.js'
-import { NodeProcessSpawner } from '@pragmatic-tech-ai/pragmatic-kube'
-import { PlatformDirectory } from '../../repos/pragmatic-platform-admin/src/platform-directory.js'
-import { TenantRegistry } from '../../repos/pragmatic-platform-admin/src/tenant-registry.js'
+import { ConsoleTarget, ConsoleTargetEnv } from '../e2e/consoles/console-target.js'
 
 type HttpResult = { status: number; body: string; location?: string }
 
-/** The smoke driver. Every check prints one `ok` / `FAIL` line; the process exit code is the overall verdict. */
+/** The smoke driver. Every check prints one `ok` / `FAIL` / `skip` line; the process exit code is the overall verdict. */
 export class DesktopSignInSmoke
 {
     private static readonly OperatorUrlEnv = 'PRAGMATIC_SMOKE_OPERATOR_URL'
     private static readonly TenantUrlEnv = 'PRAGMATIC_SMOKE_TENANT_URL'
+    private static readonly DataDirProbeEnv = 'E2E_DESKTOP_DATA_DIR_PROBE'
     private static readonly DefaultOperatorUrl = 'http://localhost:7000'
     private static readonly DefaultTenantUrl = 'http://127.0.0.1:7002'
-    private static readonly PasswordFileFlag = '--owner-password-file'
-    private static readonly ClusterFlag = '--cluster'
     private static readonly TenantsFile = 'tenants.json'
     private static readonly RegistryFile = 'registry.json'
-    private static readonly ClientsFile = 'clients.json'
-    private static readonly HivesFile = 'hives.json'
-    private static readonly IdpsFile = 'idps.json'
     private static readonly TargetEnvName = 'training2'
     private static readonly Utf8 = 'utf8'
     private static readonly Loopback = '127.0.0.1'
     private static readonly CallbackPath = '/pragmatic-desktop/callback'
     private static readonly DiscoverPath = '/api/desktop/discover'
     private static readonly BeginPath = '/desktop/sign-in/begin'
-    private static readonly CompletePath = '/desktop/sign-in/complete'
-    private static readonly SignOutPath = '/desktop/sign-out'
     private static readonly TargetsPath = '/desktop/targets'
     private static readonly RelayPath = '/desktop/relay'
+    private static readonly EnvListPath = '/api/environments'
     private static readonly JsonType = 'application/json'
     private static readonly OriginHeaderValue = 'http://evil.example'
     private static readonly UnknownEmail = 'nobody-at-all@unknown.invalid'
     private static readonly ClientIdMarker = 'client_id=pragmatic-desktop'
     private static readonly PkceMarker = 'code_challenge_method=S256'
-    private static readonly MethodNotFoundCode = -32601
-    private static readonly InvalidRequestCode = -32600
-    private static readonly ScopeRefusalText = 'outside this credential'
-    private static readonly RoleRefusalText = 'no grant covers this action'
-    private static readonly WarnPrefix = 'warn  '
-    private static readonly LabelClusterRoleOnly = 'maker-token graph/delete refused by role; this environment server image predates scope enforcement'
     private static readonly Base64Url = 'base64url'
     private static readonly Base64 = 'base64'
     private static readonly Sha256 = 'sha256'
     private static readonly VerifierBytes = 32
     private static readonly WsKeyBytes = 16
     private static readonly RequestTimeoutMs = 15000
+    private static readonly StatusOk = 200
     private static readonly MethodGet = 'GET'
     private static readonly MethodPost = 'POST'
     private static readonly HeaderContentType = 'content-type'
-    private static readonly HeaderAuthorization = 'authorization'
-    private static readonly HeaderCookie = 'cookie'
     private static readonly HeaderOrigin = 'origin'
-    private static readonly HeaderSetCookie = 'set-cookie'
-    private static readonly HeaderLocation = 'location'
     private static readonly HeaderConnection = 'connection'
     private static readonly HeaderUpgrade = 'upgrade'
     private static readonly HeaderWsVersion = 'sec-websocket-version'
@@ -96,32 +76,20 @@ export class DesktopSignInSmoke
     private static readonly UpgradeValue = 'Upgrade'
     private static readonly WebsocketValue = 'websocket'
     private static readonly WsVersionValue = '13'
-    private static readonly FormType = 'application/x-www-form-urlencoded'
-    private static readonly BearerPrefix = 'Bearer '
-    private static readonly Redirect = 'manual'
     private static readonly Http = 'http://'
-    private static readonly Ws = 'ws://'
     private static readonly EnvQuery = '?environment='
     private static readonly ActionContribute = '&action=contribute'
-    private static readonly EnvironmentParam = '/?environment='
     private static readonly Colon = ':'
-    private static readonly Semicolon = ';'
     private static readonly Empty = ''
-    private static readonly StateParam = 'state'
-    private static readonly CodeParam = 'code'
     private static readonly EmailField = 'email'
-    private static readonly PasswordField = 'password'
-    private static readonly MissingGraph = 'no-such-graph'
+    private static readonly NameKey = 'name'
     private static readonly EventError = 'error'
     private static readonly EventTimeout = 'timeout'
     private static readonly EventResponse = 'response'
     private static readonly EventUpgrade = 'upgrade'
     private static readonly EventData = 'data'
     private static readonly EventEnd = 'end'
-    private static readonly OwnerEmailMissing = 'the target environment tenant has no owner email on record'
     private static readonly TimeoutMessage = 'request timed out'
-    private static readonly SkippedNoPassword = 'skipped: no owner password file'
-    private static readonly ClusterSkipped = 'skipped: --cluster not given'
     private static readonly OkPrefix = 'ok    '
     private static readonly FailPrefix = 'FAIL  '
     private static readonly SkipPrefix = 'skip  '
@@ -137,37 +105,27 @@ export class DesktopSignInSmoke
     private static readonly LabelAuthorizeHost = ', authorize host '
     private static readonly LabelTargets401 = 'targets without bearer -> 401, got '
     private static readonly LabelRelay401 = 'relay upgrade without bearer -> 401, got '
-    private static readonly LabelLogin = 'IdP login redirected to the loopback callback, status '
-    private static readonly LabelComplete = 'complete -> 200, got '
-    private static readonly LabelTargetsAuthed = 'targets with bearer -> 200, got '
-    private static readonly LabelRelayList = 'relay graph/list returned a list, count '
-    private static readonly LabelRelayDelete = 'relay graph/delete refused with -32601, got '
-    private static readonly LabelSignOut = 'sign-out -> 200 or 204, got '
-    private static readonly LabelEnvOnRecord = 'in-cluster env training2 is on record'
-    private static readonly LabelTunnel = 'cluster tunnel opened'
-    private static readonly LabelMinted = 'maker token minted (admin secret read from the cluster)'
-    private static readonly LabelClusterList = 'maker-token graph/list returned a list, count '
-    private static readonly LabelClusterScope = 'maker-token graph/delete refused as outside the credential scope (InvalidRequest), got code '
+    private static readonly LabelEnvOnRecord = 'target environment is present in the platform-admin environment list'
+    private static readonly SkipNoOwner = 'owner-dependent discovery/begin checks: no owner email (set E2E_CONSOLES_OWNER_EMAIL, or E2E_DESKTOP_DATA_DIR_PROBE=1 for a local stack with a readable platform data dir; a remote server has no data dir)'
+    private static readonly SkipNoApi = 'environment presence via the platform-admin list: E2E_CONSOLES_* platform + operator variables not set (console-target.ts)'
+    private static readonly SkipSignIn = 'HANDED TO TASK 10 client-runtime suite (b): the desktop sign-in flow (IdP login redirect to the loopback callback, complete, targets with bearer, relay graph list/delete refusal, sign-out) is a client-runtime outcome; the unauthenticated HTTP surface is asserted above'
+    private static readonly SkipMakerToken = 'maker-token mint + scope refusal over the environment socket: needs an e2e maker-token issue / env-admin credential endpoint (the mint was EnvironmentService.AdminIssueMakerToken in-process, retired to pragmatic-platform-admin; see retired-to-console-repo.md)'
+    private static readonly ApiVars: readonly string[] = [ConsoleTargetEnv.PlatformUrl, ConsoleTargetEnv.OperatorEmail, ConsoleTargetEnv.OperatorPasswordFile]
 
     private failures = 0
     private readonly operatorUrl = process.env[DesktopSignInSmoke.OperatorUrlEnv] ?? DesktopSignInSmoke.DefaultOperatorUrl
     private readonly tenantUrl = process.env[DesktopSignInSmoke.TenantUrlEnv] ?? DesktopSignInSmoke.DefaultTenantUrl
     private readonly dataRoot = DevStackFolders.DataRoot(process.env)
 
-    public static async Main(argv: readonly string[]): Promise<void>
+    public static async Main(): Promise<void>
     {
         const smoke = new DesktopSignInSmoke()
         try
         {
-            await smoke.RunHttp(DesktopSignInSmoke.ArgValue(argv, DesktopSignInSmoke.PasswordFileFlag))
-            if (argv.includes(DesktopSignInSmoke.ClusterFlag))
-            {
-                await smoke.RunCluster()
-            }
-            else
-            {
-                smoke.Skip(DesktopSignInSmoke.ClusterSkipped)
-            }
+            await smoke.RunHttp()
+            await smoke.RunEnvironmentPresence()
+            smoke.Skip(DesktopSignInSmoke.SkipSignIn)
+            smoke.Skip(DesktopSignInSmoke.SkipMakerToken)
         }
         catch (err)
         {
@@ -175,12 +133,6 @@ export class DesktopSignInSmoke
         }
         console.log(DesktopSignInSmoke.Overall + (smoke.failures === 0 ? DesktopSignInSmoke.Pass : DesktopSignInSmoke.Fail))
         process.exit(smoke.failures === 0 ? 0 : 1)
-    }
-
-    private static ArgValue(argv: readonly string[], flag: string): string | undefined
-    {
-        const i = argv.indexOf(flag)
-        return i >= 0 ? argv[i + 1] : undefined
     }
 
     /** Only the error class name is logged: messages can quote request or secret material. */
@@ -204,21 +156,32 @@ export class DesktopSignInSmoke
         console.log(DesktopSignInSmoke.SkipPrefix + label)
     }
 
-    /** A finding worth the operator's attention that does not fail the smoke. */
-    private Warn(label: string): void
-    {
-        console.log(DesktopSignInSmoke.WarnPrefix + label)
-    }
+    // ---------------------------------------------------------------- HTTP surface
 
-    // ---------------------------------------------------------------- part (a): HTTP
-
-    private async RunHttp(passwordFile: string | undefined): Promise<void>
+    private async RunHttp(): Promise<void>
     {
         const S = DesktopSignInSmoke
         const ownerEmail = this.OwnerEmailOfTarget()
+        if (ownerEmail === undefined)
+        {
+            this.Skip(S.SkipNoOwner)
+        }
+        else
+        {
+            await this.CheckDiscoverAndBegin(ownerEmail)
+        }
+        const targets = await this.Request(this.tenantUrl + S.TargetsPath, S.MethodGet)
+        this.Check(S.LabelTargets401 + String(targets.status), targets.status === 401)
+        const relay = await this.RelayUpgrade(S.RelayPath + S.EnvQuery + S.TargetEnvName + S.ActionContribute)
+        this.Check(S.LabelRelay401 + String(relay), relay === 401)
+    }
+
+    private async CheckDiscoverAndBegin(ownerEmail: string): Promise<void>
+    {
+        const S = DesktopSignInSmoke
         const found = await this.PostJson(this.operatorUrl + S.DiscoverPath, { [S.EmailField]: ownerEmail })
-        const tenants = (JSON.parse(found.body) as { tenants?: { id: string }[] }).tenants ?? []
-        this.Check(S.LabelDiscoverKnown + String(tenants.length), found.status === 200 && tenants.length > 0)
+        const tenants = found.status === S.StatusOk ? (JSON.parse(found.body) as { tenants?: { id: string }[] }).tenants ?? [] : []
+        this.Check(S.LabelDiscoverKnown + String(tenants.length), found.status === S.StatusOk && tenants.length > 0)
         const unknown = await this.PostJson(this.operatorUrl + S.DiscoverPath, { [S.EmailField]: S.UnknownEmail })
         this.Check(S.LabelDiscoverUnknown + String(unknown.status), unknown.status === 404)
         const withOrigin = await this.PostJson(this.operatorUrl + S.DiscoverPath, { [S.EmailField]: ownerEmail }, { [S.HeaderOrigin]: S.OriginHeaderValue })
@@ -232,103 +195,57 @@ export class DesktopSignInSmoke
         {
             const redirectUri = S.Http + S.Loopback + S.Colon + String(listener.port) + S.CallbackPath
             const begin = await this.PostJson(this.tenantUrl + S.BeginPath, { tenantId, redirectUri, bindingChallenge: challenge })
-            const url = begin.status === 200 ? (JSON.parse(begin.body) as { authorizeUrl?: string }).authorizeUrl : undefined
+            const url = begin.status === S.StatusOk ? (JSON.parse(begin.body) as { authorizeUrl?: string }).authorizeUrl : undefined
             const shaped = url !== undefined && url.includes(S.ClientIdMarker) && url.includes(S.PkceMarker)
             this.Check(S.LabelBegin + String(begin.status) + (url === undefined ? S.Empty : S.LabelAuthorizeHost + new URL(url).host), shaped)
-            if (begin.status === 200 && url === undefined)
+            if (begin.status === S.StatusOk && url === undefined)
             {
                 this.Check(S.BeginNoUrlLabel, false)
-            }
-            if (passwordFile === undefined)
-            {
-                this.Skip(S.SkippedNoPassword)
-            }
-            else if (url !== undefined)
-            {
-                await this.RunLogin(url, redirectUri, verifier, ownerEmail, readFileSync(passwordFile, S.Utf8).trim())
             }
         }
         finally
         {
             listener.close()
         }
-
-        const targets = await this.Request(this.tenantUrl + S.TargetsPath, S.MethodGet)
-        this.Check(S.LabelTargets401 + String(targets.status), targets.status === 401)
-        const relay = await this.RelayUpgrade(S.RelayPath + S.EnvQuery + S.TargetEnvName + S.ActionContribute)
-        this.Check(S.LabelRelay401 + String(relay), relay === 401)
     }
 
-    /** The full leg: password login against the IdP form, complete, targets, relay (list works, delete refused), sign-out. */
-    private async RunLogin(authorizeUrl: string, redirectUri: string, verifier: string, email: string, password: string): Promise<void>
+    // ---------------------------------------------------------------- platform-admin API: environment record present
+
+    /** The target environment is in the operator list (migrated from EnvironmentRegistry.Get): `GET /api/environments`. */
+    private async RunEnvironmentPresence(): Promise<void>
     {
         const S = DesktopSignInSmoke
-        const page = await this.Fetch(authorizeUrl, { redirect: S.Redirect })
-        const cookie = (page.headers.get(S.HeaderSetCookie) ?? S.Empty).split(S.Semicolon)[0] ?? S.Empty
-        const form = await this.Fetch(authorizeUrl, {
-            method: S.MethodPost,
-            redirect: S.Redirect,
-            headers: { [S.HeaderContentType]: S.FormType, [S.HeaderCookie]: cookie },
-            body: new URLSearchParams({ [S.EmailField]: email, [S.PasswordField]: password }).toString(),
-        })
-        const location = form.headers.get(S.HeaderLocation) ?? S.Empty
-        const landed = location.startsWith(redirectUri)
-        this.Check(S.LabelLogin + String(form.status), landed)
-        if (!landed)
+        const target = new ConsoleTarget()
+        if (target.SkipUnless(S.ApiVars) !== false)
         {
+            this.Skip(S.SkipNoApi)
             return
         }
-        const params = new URL(location).searchParams
-        const complete = await this.PostJson(this.tenantUrl + S.CompletePath, { state: params.get(S.StateParam), code: params.get(S.CodeParam), bindingVerifier: verifier })
-        const session = complete.status === 200 ? JSON.parse(complete.body) as { token: string } : undefined
-        this.Check(S.LabelComplete + String(complete.status), session !== undefined)
-        if (session === undefined)
-        {
-            return
-        }
-        const bearer = { [S.HeaderAuthorization]: S.BearerPrefix + session.token }
-        try
-        {
-            const targets = await this.Request(this.tenantUrl + S.TargetsPath, S.MethodGet, bearer)
-            this.Check(S.LabelTargetsAuthed + String(targets.status), targets.status === 200)
-            const client = await PragmaticClient.ConnectAsync(S.Ws + new URL(this.tenantUrl).host + S.RelayPath + S.EnvQuery + S.TargetEnvName + S.ActionContribute, { bearerToken: session.token })
-            try
-            {
-                const graphs = await client.ListGraphs()
-                this.Check(S.LabelRelayList + String(graphs.length), Array.isArray(graphs))
-                const refused = await client.DeleteGraph({ graphName: S.MissingGraph }).then(() => undefined, (e: unknown) => (e as { code?: number }).code)
-                this.Check(S.LabelRelayDelete + String(refused), refused === S.MethodNotFoundCode)
-            }
-            finally
-            {
-                await client.DisposeAsync()
-            }
-        }
-        finally
-        {
-            const out = await this.Request(this.tenantUrl + S.SignOutPath, S.MethodPost, bearer)
-            this.Check(S.LabelSignOut + String(out.status), out.status === 200 || out.status === 204)
-        }
+        const operator = await target.OperatorJson()
+        const listed = await operator.CallJson(S.MethodGet, S.EnvListPath)
+        const present = listed.status === S.StatusOk && Array.isArray(listed.json) && (listed.json as Record<string, unknown>[]).some(e => e[S.NameKey] === S.TargetEnvName)
+        this.Check(S.LabelEnvOnRecord, present)
     }
 
-    /** fetch with a hard timeout. */
-    private Fetch(url: string, init: RequestInit): Promise<Response>
-    {
-        return fetch(url, { ...init, signal: AbortSignal.timeout(DesktopSignInSmoke.RequestTimeoutMs) })
-    }
-
-    /** The owner email of the tenant that owns the target environment, from the platform records. Never printed. */
-    private OwnerEmailOfTarget(): string
+    /**
+     * The owner email of the tenant that owns the target environment. E2E_CONSOLES_OWNER_EMAIL names it directly; otherwise
+     * the e2e-owned platform data dir probe (registry.json + tenants.json) when E2E_DESKTOP_DATA_DIR_PROBE is set. Never printed.
+     */
+    private OwnerEmailOfTarget(): string | undefined
     {
         const S = DesktopSignInSmoke
+        const configured = new ConsoleTarget().Value(ConsoleTargetEnv.OwnerEmail)
+        if (configured !== S.Empty)
+        {
+            return configured
+        }
+        if ((process.env[S.DataDirProbeEnv] ?? S.Empty) === S.Empty)
+        {
+            return undefined
+        }
         const registry = JSON.parse(readFileSync(join(this.dataRoot, S.RegistryFile), S.Utf8)) as { environments: Record<string, { tenantId: string }> }
         const tenants = JSON.parse(readFileSync(join(this.dataRoot, S.TenantsFile), S.Utf8)) as { tenants: Record<string, { ownerEmail?: string }> }
-        const email = tenants.tenants[registry.environments[S.TargetEnvName]?.tenantId ?? S.Empty]?.ownerEmail
-        if (email === undefined)
-        {
-            throw new Error(S.OwnerEmailMissing)
-        }
-        return email
+        return tenants.tenants[registry.environments[S.TargetEnvName]?.tenantId ?? S.Empty]?.ownerEmail
     }
 
     private OpenLoopbackListener(): Promise<{ port: number; close(): void }>
@@ -393,86 +310,6 @@ export class DesktopSignInSmoke
             req.end()
         })
     }
-
-    // ---------------------------------------------------------------- part (b): in-cluster maker token
-
-    private async RunCluster(): Promise<void>
-    {
-        const S = DesktopSignInSmoke
-        const docker = new DockerEnvAdapter(new DockerEnv())
-        const registry = new EnvironmentRegistry(join(this.dataRoot, S.RegistryFile), docker)
-        await registry.Load()
-        const directory = new PlatformDirectory(
-            new ClientRegistry(join(this.dataRoot, S.ClientsFile)),
-            new TenantRegistry(join(this.dataRoot, S.TenantsFile)),
-            new HiveRegistry(join(this.dataRoot, S.HivesFile)),
-            registry)
-        await directory.Load()
-        const orchestrators = new PlatformHiveOrchestratorFactory(undefined, this.dataRoot)
-        const placement = new EnvironmentPlacement(directory)
-        const bundle = new BundleBuilderAdapter()
-        const idp = new IdpService(new IdpRegistry(join(this.dataRoot, S.IdpsFile)), new DockerIdpDriver(new PortAllocator(0, new NetPortProbe()), new IdpContainerEnv(new ExecFileDockerExec()), this.dataRoot, DevPlatformImages.Of(ReleaseApp.TenantIdp)))
-        const tunnels = new ClusterTunnelPool()
-        const endpoints = new EnvironmentEndpoints(orchestrators, directory, tunnels, new NodeProcessSpawner())
-        const service = new EnvironmentService(
-            registry,
-            new PortAllocator(0, new NetPortProbe()),
-            new EnvironmentRuntimeResolver(new DockerEnvironmentRuntime(docker, bundle), new InClusterEnvironmentRuntime(orchestrators, placement, directory, bundle), directory, orchestrators),
-            new UserSeederAdapter(new UserSeeder()),
-            this.dataRoot,
-            new AdminProxy(new WsAdminConnector()),
-            directory,
-            idp,
-            conn => new IdpAdminClient(conn),
-            undefined,
-            endpoints)
-        const rec = registry.Get(S.TargetEnvName)
-        try
-        {
-            if (rec === undefined)
-            {
-                this.Check(S.LabelEnvOnRecord, false)
-                return
-            }
-            const lease = await endpoints.UrlsFor(rec)
-            try
-            {
-                this.Check(S.LabelTunnel, true)
-                const minted = await service.AdminIssueMakerToken(S.TargetEnvName)
-                this.Check(S.LabelMinted, typeof minted.token === 'string' && minted.token.length > 0)
-                const client = await PragmaticClient.ConnectAsync(lease.wsUrl + S.EnvironmentParam + rec.environmentId, { bearerToken: minted.token })
-                try
-                {
-                    const graphs = await client.ListGraphs()
-                    this.Check(S.LabelClusterList + String(graphs.length), Array.isArray(graphs))
-                    // Non-mutating probe: the scope gate answers before the method runs, so nothing is ever deleted.
-                    const refusal = await client.DeleteGraph({ graphName: S.MissingGraph }).then(() => undefined, (e: unknown) => e as { code?: number; message?: string })
-                    const text = refusal?.message ?? S.Empty
-                    const invalid = refusal?.code === S.InvalidRequestCode
-                    if (invalid && text.includes(S.RoleRefusalText))
-                    {
-                        this.Warn(S.LabelClusterRoleOnly)
-                    }
-                    else
-                    {
-                        this.Check(S.LabelClusterScope + String(refusal?.code), invalid && text.includes(S.ScopeRefusalText))
-                    }
-                }
-                finally
-                {
-                    await client.DisposeAsync()
-                }
-            }
-            finally
-            {
-                lease.Release()
-            }
-        }
-        finally
-        {
-            tunnels.CloseAll()
-        }
-    }
 }
 
-await DesktopSignInSmoke.Main(process.argv.slice(2))
+await DesktopSignInSmoke.Main()
