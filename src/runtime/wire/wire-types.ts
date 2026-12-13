@@ -204,7 +204,7 @@ export interface TokenIssuedDto
 export interface ApiAnswer
 {
     status: number
-    body: Record<string, unknown> | undefined
+    body?: Record<string, unknown>
 }
 
 /** The approval a Supervised action queued (the 202 body's `approval`); `link` is absent from older consoles. */
