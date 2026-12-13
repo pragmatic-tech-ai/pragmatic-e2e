@@ -20,7 +20,11 @@ export interface AppDataRows
     rows: unknown[][]
 }
 
-/** Reads and writes a deployed app's runtime data as a signed-in account. */
+/**
+ * Reads and writes a deployed app's runtime data as a signed-in account.
+ * Note: `env` is currently unused by every method, because the runtime ws URL is already per-env; it is kept for
+ * interface symmetry with `DeployClient`.
+ */
 export interface IAppDataClient
 {
     /** Creates an instance of `concept`; resolves to the new instance's id. Throws AppDataDeniedError when RBAC refuses. */
@@ -47,7 +51,7 @@ export type AppDataConnector = (wsUrl: string, token: string) => Promise<IAppDat
 /** The `PragmaticClient`-backed connection (production): `WriteAppData` for writes, `CypherQuery` for reads. */
 export class ProtocolAppDataConnector
 {
-    public static readonly Connect: AppDataConnector = async (wsUrl, token) =>
+    public static async Connect(wsUrl: string, token: string): Promise<IAppDataConnection>
     {
         const client = await PragmaticClient.ConnectAsync(wsUrl, { bearerToken: token })
         return {

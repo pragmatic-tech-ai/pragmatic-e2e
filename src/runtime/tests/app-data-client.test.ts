@@ -20,6 +20,7 @@ class Rig
     public Closed = 0
     public WriteStatus: AppWriteStatus = AppWriteStatus.Applied
     public ReadError: Error | undefined
+    public CloseThrows = false
     public Rows: unknown[][] = [['hello']]
 
     public Client(token: string = T.Token): AppDataClient
@@ -45,6 +46,10 @@ class Rig
                 Close: async () =>
                 {
                     this.Closed++
+                    if (this.CloseThrows)
+                    {
+                        throw new Error('close boom')
+                    }
                 },
             }
         })
@@ -105,5 +110,23 @@ describe('AppDataClient', () =>
         const rig = new Rig()
         rig.ReadError = new Error('socket reset')
         await assert.rejects(rig.Client().Read(T.Env, T.Cypher), (e: unknown) => e instanceof Error && !(e instanceof AppDataDeniedError))
+    })
+
+    it('a throwing Close does not mask the real error', async () =>
+    {
+        const rig = new Rig()
+        rig.CloseThrows = true
+        rig.WriteStatus = AppWriteStatus.Denied
+        await assert.rejects(rig.Client().Create(T.Env, T.Concept, {}), (e: unknown) => e instanceof AppDataDeniedError && !/close boom/.test(e.message))
+        assert.equal(rig.Closed, 1)
+    })
+
+    it('never puts the bearer token in a failure message', async () =>
+    {
+        const rig = new Rig()
+        rig.WriteStatus = AppWriteStatus.Failed
+        await assert.rejects(rig.Client().Create(T.Env, T.Concept, {}), (e: unknown) => e instanceof Error && !e.message.includes(T.Token))
+        rig.ReadError = new Error('permission denied')
+        await assert.rejects(rig.Client().Read(T.Env, T.Cypher), (e: unknown) => e instanceof Error && !e.message.includes(T.Token))
     })
 })
