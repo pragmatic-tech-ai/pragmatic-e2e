@@ -2,6 +2,7 @@ import type { Credentials } from './client/credentials.js'
 import type { EnvironmentHandle } from './client/environment-handle.js'
 import type { PlexusSession } from './client/plexus-session.js'
 import type { ILoopEnvironments } from './server/loop-environments.js'
+import { AccountKind, type AccountMinter } from './server/account-minter.js'
 import { RuntimeEndpoint } from './server/runtime-endpoint.js'
 import type { EnvType, Template } from './wire/wire-types.js'
 
@@ -70,7 +71,9 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
         private readonly seeder: IEnvironmentSeeder,
         private readonly minter: ICredentialMinter,
         /** Opens the per-environment runtime endpoint; absent when the backend has no kube access (handle endpoint stays unset). */
-        private readonly reach?: IEnvironmentReach)
+        private readonly reach?: IEnvironmentReach,
+        /** Mints the environment account's token (needs the reach's endpoint); absent -> credentials carry no account token. */
+        private readonly accounts?: AccountMinter)
     {
     }
 
@@ -94,7 +97,13 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
         {
             return minted
         }
-        return { Handle: minted.Handle.WithEndpoint(origin, RuntimeEndpoint.WsUrlOf(origin, environment.environmentId)), Credentials: minted.Credentials }
+        const handle = minted.Handle.WithEndpoint(origin, RuntimeEndpoint.WsUrlOf(origin, environment.environmentId))
+        if (this.accounts === undefined)
+        {
+            return { Handle: handle, Credentials: minted.Credentials }
+        }
+        const account = await this.accounts.Mint(spec.Name, environment.environmentId, origin, AccountKind.Owner)
+        return { Handle: handle, Credentials: minted.Credentials.WithAccountToken(account.TokenFile) }
     }
 
     public async Teardown(spec: ScenarioSpec): Promise<void>
