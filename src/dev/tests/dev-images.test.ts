@@ -4,8 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { ReleaseApp, ReleaseApps } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { DevPlatformImages } from '../../../repos/pragmatic-platform-admin/src/platform-images.js'
-import { DockerEnv } from '../../../repos/pragmatic-platform-admin/src/environments/seed/docker.js'
+import { DevImageNames } from '../dev-image-names.js'
 import { RepositoryMissingError, RepositoryRoots } from '../../stack/repository-roots.js'
 import { type DevImageCommand, DevImageNpmrcMissingError, DevImages, DevImageUnknownError, type IDevImageRunner, type IFileProbe, type ILogSink } from '../dev-images.js'
 
@@ -109,14 +108,14 @@ describe('DevImages.BakeCommands', () =>
         {
             const root = '/r/' + app
             assert.deepEqual(DevImages.BakeCommands(app, root, DevImagesFx.Npmrc), DevImagesFx.Expected(app, tags.get(app)!, root), app)
-            assert.equal(tags.get(app), DevPlatformImages.Of(app), app)
+            assert.equal(tags.get(app), DevImageNames.Of(app), app)
         }
     })
 })
 
 describe('DevImages tags', () =>
 {
-    it('are the platform admin console\'s dev images: each app its own, the env server as the tenant plane names it', () =>
+    it('are the dev images: each app its own, the env server as the tenant plane names it', () =>
     {
         assert.deepEqual(DevImages.DevStackApps.map(app => DevImages.TagOf(app)), [
             'pragmatic-env-server:dev',
@@ -138,10 +137,10 @@ describe('DevImages tags', () =>
         assert.equal(DevImages.BuildCommandOf(ReleaseApp.TenantIdp), 'npx tsx src/dev/dev-images.ts pragmatic-tenant-idp')
     })
 
-    it('the platform admin console\'s missing env server image hint names this builder\'s command', () =>
+    it('the env server\'s hint names this builder\'s command and its tag is the env server image', () =>
     {
-        assert.equal(DockerEnv.BuildCommandText, DevImages.BuildCommandOf(ReleaseApp.EnvServer))
-        assert.equal(DockerEnv.ImageName, DevImages.TagOf(ReleaseApp.EnvServer))
+        assert.equal(DevImages.BuildCommandOf(ReleaseApp.EnvServer), 'npx tsx src/dev/dev-images.ts pragmatic-env-server')
+        assert.equal(DevImages.TagOf(ReleaseApp.EnvServer), DevImageNames.EnvServerImage)
     })
 })
 

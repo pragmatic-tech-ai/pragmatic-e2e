@@ -1,7 +1,7 @@
 /**
  * Builds the platform's dev images, each from its own container repository's bake (the image of record: the
  * repository's root Dockerfile and docker-bake.hcl), into the local docker store under the name the platform admin
- * console runs in local mode (pragmatic-platform-admin's DevPlatformImages: `pragmatic-<app>:dev`, the env server
+ * console runs in local mode (pragmatic-e2e's DevImageNames: `pragmatic-<app>:dev`, the env server
  * `pragmatic-env-server:dev` and Postgres `pragmatic-postgres:local`). The dev cluster and the live-loop stack load them into
  * kind; the console signs them as it always did.
  *
@@ -21,8 +21,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ReleaseApp, ReleaseApps } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { DevPlatformImages } from '../../repos/pragmatic-platform-admin/src/platform-images.js'
 import { RepositoryRoots } from '../stack/repository-roots.js'
+import { DevImageNames } from './dev-image-names.js'
 
 /** One process to run: the program, its arguments, the folder it runs in and the variables added to the environment. */
 export type DevImageCommand = {
@@ -239,7 +239,7 @@ export class DevImages
     /** The local docker tag of `app`'s dev image: the name the platform admin console runs in local mode. */
     public static TagOf(app: ReleaseApp): string
     {
-        return DevPlatformImages.Of(app)
+        return DevImageNames.Of(app)
     }
 
     /** The hint for a missing dev image: the command that bakes it. */
