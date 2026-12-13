@@ -1,168 +1,107 @@
 /**
- * GATED real-cluster, real-browser smoke for in-cluster split-host IdP federation (SP-HIVE-6c). OPERATOR-RUN ONLY: NOT a
- * *.test.ts, NOT part of `tsx --test` / `npm test`, never executed by CI. Supersedes the retired Docker-era idp-federation-smoke.
+ * GATED real-cluster, real-browser PROBE smoke for in-cluster split-host IdP federation (SP-HIVE-6c). OPERATOR-RUN ONLY: NOT a
+ * *.test.ts, NOT part of `tsx --test` / `npm test`, never executed by CI.
  *
- * Requires on PATH: `kind`, `kubectl`, a running Docker daemon, FRESH `pragmatic-env-server:dev` (environments),
- * `pragmatic-tenant-admin:dev`, `pragmatic-tenant-idp:dev` and `pragmatic-postgres:local` images in the local docker image
- * store (baked by `npx tsx src/dev/dev-images.ts`; all loaded onto the kind node), the Playwright Chromium browser, host port 443
- * free, and public DNS for `*.localtest.me`
- * (resolves to 127.0.0.1) for the Node-side IdP admin calls. Run with:
+ * Probe-only (migrate-and-retire ruling): it no longer creates a kind cluster, installs ingress-nginx, provisions the IdP
+ * (InClusterIdpDriver), renders the tenant-admin bootstrap (TenantAdminBootstrap) or composes an in-process EnvironmentService
+ * to create the two environments (that composition was the subject under test and belongs to pragmatic-platform-admin; see
+ * retired-to-console-repo.md). It probes an ALREADY-PROVISIONED federated setup on the smoke cluster (see SmokeCluster), selected by:
+ *
+ *   E2E_FED_TENANT_ID      the tenant whose IdP + tenant-admin pod are deployed
+ *   E2E_FED_BASE_DOMAIN    the browser base domain (default localtest.me)
+ *   E2E_FED_ENV_A / _ENV_B two in-cluster environments federated to that IdP
+ *   E2E_FED_OWNER_EMAIL + E2E_FED_OWNER_PASSWORD_FILE + E2E_FED_OWNER_PRINCIPAL   (browser half; password only ever read from a FILE)
  *
  *   npx tsx src/smoke/in-cluster-federation-smoke.ts
  *
- * Steps: (1) create a kind cluster with a :443 extraPortMapping; (2) install ingress-nginx with --enable-ssl-passthrough;
- * (3) provision the tenant IdP in-cluster (dual-SAN cert: Service-DNS + idp-<tenant>.<baseDomain>) and seed a realm + owner;
- * (4) deploy the tenant-admin pod via TenantAdminBootstrap (spec.idp populated; it mounts a ca.crt-ONLY Secret and an
- * admin-token Secret, never the IdP TLS Secret) and check it over a kubectl port-forward; (5) create two hive-bound environments
- * through the real EnvironmentService (each federates to the tenant IdP and is reached through its TLS-terminating Ingress host);
- * (6) drive a real Playwright browser (host-resolver MAP idp-<tenant>.<baseDomain> and <env>.<baseDomain> to 127.0.0.1,
- * ignoreHTTPSErrors) through a full OIDC login at env A, assert /auth/session names the IdP account's principal, then env B rides the IdP SSO
- * cookie with NO second login form; (7) tear everything down (envs, kind cluster, temp dir). Secrets are never printed.
+ * kubectl probes: the IdP ingress is ssl-passthrough for idp-<tenant>.<baseDomain>; the IdP TLS Secret carries server.crt /
+ * server.key / ca.crt and the admin-token Secret exists; the tenant-admin deployment is rolled out and its pod mounts a
+ * ca.crt-ONLY Secret + the admin-token Secret and never the IdP TLS Secret; it answers /healthz over a port-forward; each
+ * environment's Ingress serves <env>.<baseDomain> (TLS-terminating, never passthrough). Browser half (Playwright Chromium, host-resolver
+ * MAP of the three hosts to 127.0.0.1, ignoreHTTPSErrors): full OIDC login at env A, /auth/session names the IdP account's principal,
+ * then env B rides the IdP SSO cookie with NO second login form.
+ *
+ * Named skips (no e2e bring-up API): kind cluster + ingress-nginx passthrough install, in-cluster IdP provisioning and realm/owner
+ * seeding, tenant-admin bootstrap deploy, environment Create through the console as hive-bound in-cluster envs, teardown.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { generateKeyPairSync, randomBytes } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium, type BrowserContext, type Page } from 'playwright'
-import { DockerEnv } from '../../repos/pragmatic-platform-admin/src/environments/seed/docker.js'
-import { UserSeeder, AdminProxy, WsAdminConnector, BundleBuilderAdapter, UserSeederAdapter, EffectiveRegistry, EnvironmentPlacement, EnvType, Template, EnvironmentRegistry, DockerEnvironmentRuntime, EnvironmentRuntimeResolver, EnvironmentService, IdpAdminClient, type IIdpService, InClusterEnvironmentRuntime, K8sManifestBuilder, NetPortProbe, PortAllocator, HiveBackend, InfraMode, type HiveRecord, type TenantRecord, IdpDatabaseSecret } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import { DockerEnvAdapter } from '../../repos/pragmatic-platform-admin/src/docker-env-port.js'
-import { PlatformHiveOrchestratorFactory } from '../../repos/pragmatic-platform-admin/src/platform-hive-orchestrator-factory.js'
-import type { IdpConnection } from '../../repos/pragmatic-platform-admin/src/idp-service.js'
-import { DockerImageDigest } from '../../repos/pragmatic-platform-admin/src/image-digest.js'
-import { ImageSigner, FileKeyStore, ReleaseApp } from '@pragmatic-tech-ai/pragmatic-release-toolkit'
-import { DevPlatformImages } from '../../repos/pragmatic-platform-admin/src/platform-images.js'
-import { InClusterIdpDriver } from '../../repos/pragmatic-platform-admin/src/in-cluster-idp-driver.js'
-import { InClusterIdpSeedSource } from '../../repos/pragmatic-platform-admin/src/in-cluster-idp-seed.js'
+import { KubectlError, NodeExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
 import { IdpLoginPage } from './idp-login-page.js'
-import { KindCli } from '../../repos/pragmatic-platform-admin/src/kind.js'
-import { KubectlCli, KubectlError, NodeExecFile } from '@pragmatic-tech-ai/pragmatic-kube'
-import { FileSignatureStore } from '../../repos/pragmatic-platform-admin/src/signature-store.js'
-import { TenantAdminBootstrap, type IHiveRegistrar } from '../../repos/pragmatic-platform-admin/src/tenant-admin-bootstrap.js'
-import { SeededTenantDirectory } from '../../repos/pragmatic-tenant-admin/src/tenant-api/seeded-tenant-directory.js'
-
-/** Hands out a throwaway agent bearer; this smoke does not run a platform agent channel. */
-class SmokeRegistrar implements IHiveRegistrar
-{
-    private static readonly TokenBytes = 16
-    private static readonly Hex = 'hex'
-
-    public RegisterHive(_hiveId: string): Promise<string>
-    {
-        return Promise.resolve(randomBytes(SmokeRegistrar.TokenBytes).toString(SmokeRegistrar.Hex))
-    }
-}
-
-/** Returns the already-provisioned tenant IdP connection (the in-cluster driver ran in this process). */
-class SmokeIdpService implements IIdpService
-{
-    public constructor(private readonly connection: IdpConnection)
-    {
-    }
-
-    public async ConnectForTenant(_tenantId: string): Promise<IdpConnection | undefined>
-    {
-        return undefined
-    }
-
-    public async TeardownForTenant(_tenantId: string): Promise<void>
-    {
-    }
-
-    public EnsureForTenant(_tenantId: string, _displayName: string): Promise<IdpConnection>
-    {
-        return Promise.resolve(this.connection)
-    }
-}
+import { SmokeCluster } from './smoke-cluster.js'
 
 export class InClusterFederationSmoke
 {
-    private static readonly ClusterName = 'icf-smoke'
-    private static readonly Context = 'kind-icf-smoke'
-    private static readonly TenantId = 'icfsmoke'
-    private static readonly HiveId = 'icf-hive'
-    private static readonly BaseDomain = 'localtest.me'
-    /** The environments' image (the one the hive verifies, so the smoke signs it). */
-    private static readonly ServerImage = DevPlatformImages.Of(ReleaseApp.EnvServer)
-    private static readonly TenantAdminImage = DevPlatformImages.Of(ReleaseApp.TenantAdmin)
-    private static readonly IdpImage = DevPlatformImages.Of(ReleaseApp.TenantIdp)
-    private static readonly SigningKeyRef = 'dev-signing'
-    private static readonly EnvAName = 'icf-env-a'
-    private static readonly EnvBName = 'icf-env-b'
-    private static readonly OwnerEmail = 'owner@icfsmoke.test'
-    private static readonly OwnerName = 'Smoke Owner'
-    private static readonly OwnerPrincipal = 'owner'
-    private static readonly PasswordBytes = 12
-    private static readonly Hex = 'hex'
-    private static readonly HttpsPort = 443
-    private static readonly TenantPlanePort = 8443
-    private static readonly IdpPort = 9443
-    private static readonly ExternalScheme = 'https'
-    private static readonly ChannelUrl = 'http://channel.invalid:7000'
-    private static readonly IdpTokenRef = 'admin-token'
-    private static readonly EnvPortFloor = 8100
+    private static readonly Context = SmokeCluster.Context()
+    private static readonly TenantEnv = 'E2E_FED_TENANT_ID'
+    private static readonly BaseDomainEnv = 'E2E_FED_BASE_DOMAIN'
+    private static readonly EnvAEnv = 'E2E_FED_ENV_A'
+    private static readonly EnvBEnv = 'E2E_FED_ENV_B'
+    private static readonly OwnerEmailEnv = 'E2E_FED_OWNER_EMAIL'
+    private static readonly OwnerPasswordFileEnv = 'E2E_FED_OWNER_PASSWORD_FILE'
+    private static readonly OwnerPrincipalEnv = 'E2E_FED_OWNER_PRINCIPAL'
+    private static readonly DefaultBaseDomain = 'localtest.me'
+    private static readonly DefaultOwnerPrincipal = 'owner'
 
-    private static readonly IngressManifestUrl = 'https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.11.3/deploy/static/provider/kind/deploy.yaml'
-    private static readonly HostResolverFlag = '--host-resolver-rules='
-    private static readonly MapPrefix = 'MAP '
-    private static readonly MapSuffix = ' 127.0.0.1'
-    private static readonly RuleSeparator = ', '
-    private static readonly Unreachable = 'unreachable'
-    private static readonly SchemeSeparator = '://'
-    private static readonly IngressNamespace = 'ingress-nginx'
-    private static readonly IngressDeployment = 'ingress-nginx-controller'
-    private static readonly PassthroughPatch = '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--enable-ssl-passthrough"}]'
-    private static readonly ControllerSelector = 'app.kubernetes.io/component=controller'
-    private static readonly WaitTimeout = '--timeout=240s'
+    /** Names mirrored from the in-cluster workload naming (the platform-admin renderer owns them). */
+    private static readonly IdpNamePrefix = 'pragmatic-idp-'
+    private static readonly IdpBrowserHostPrefix = 'idp-'
+    private static readonly TlsSecretSuffix = '-tls'
+    private static readonly AdminSecretSuffix = '-admin'
+    private static readonly TenantAdminPrefix = 'pragmatic-tenant-admin-'
+    private static readonly ConsoleIdpCaSuffix = '-idp-ca'
+    private static readonly ConsoleIdpTokenSuffix = '-idp-token'
+    private static readonly SystemNamespace = 'pragmatic-system'
+    private static readonly EnvNamespacePrefix = 'pragmatic-env-'
+    private static readonly HostDot = '.'
+    private static readonly TenantPlanePort = 8443
+    private static readonly PassthroughAnnotation = 'nginx\\.ingress\\.kubernetes\\.io/ssl-passthrough'
+    private static readonly PassthroughTrue = 'true'
+
     private static readonly Kubectl = 'kubectl'
     private static readonly ContextFlag = '--context'
     private static readonly NamespaceFlag = '-n'
-    private static readonly ApplyVerb = 'apply'
-    private static readonly FileFlag = '-f'
-    private static readonly PatchVerb = 'patch'
-    private static readonly DeploymentKind = 'deployment'
-    private static readonly TypeFlag = '--type=json'
-    private static readonly PatchFlag = '-p'
-    private static readonly WaitVerb = 'wait'
-    private static readonly ReadyCondition = '--for=condition=ready'
-    private static readonly PodKind = 'pod'
-    private static readonly SelectorFlag = '--selector='
+    private static readonly OutputFlag = '-o'
+    private static readonly GetVerb = 'get'
+    private static readonly RolloutVerb = 'rollout'
+    private static readonly StatusVerb = 'status'
     private static readonly PortForwardVerb = 'port-forward'
+    private static readonly SecretKind = 'secret'
+    private static readonly IngressKind = 'ingress'
+    private static readonly DeploymentKind = 'deployment'
+    private static readonly DeploymentPrefix = 'deployment/'
     private static readonly ServicePrefix = 'service/'
+    private static readonly NameOutput = 'name'
+    private static readonly DataJsonPath = 'jsonpath={.data}'
+    private static readonly IngressHostsJsonPath = 'jsonpath={.items[*].spec.rules[*].host}'
+    private static readonly PassthroughJsonPath = 'jsonpath={.items[*].metadata.annotations.' + InClusterFederationSmoke.PassthroughAnnotation + '}'
+    private static readonly PodSpecJsonPath = 'jsonpath={.spec.template.spec.volumes}'
+    private static readonly RolloutTimeout = '--timeout=240s'
     private static readonly AutoLocalPort = ':'
     private static readonly ForwardingPattern = /127\.0\.0\.1:(\d+)/
     private static readonly DataEvent = 'data'
     private static readonly ErrorEvent = 'error'
+    private static readonly ExitEvent = 'exit'
     private static readonly SigTerm = 'SIGTERM'
+    private static readonly Utf8 = 'utf8'
     private static readonly ForwardTimeoutMs = 30000
-    private static readonly ForwardTimeoutMessage = 'port-forward did not become ready in time'
+    private static readonly ForwardTimeoutMessage = 'port-forward did not report a local port in time'
+    private static readonly ForwardExitedMessage = 'port-forward exited before reporting a local port'
     private static readonly HealthPath = '/healthz'
     private static readonly LoopbackHttp = 'http://127.0.0.1:'
-    private static readonly Utf8 = 'utf8'
-    private static readonly Ed25519 = 'ed25519'
-    private static readonly Pem = 'pem'
-    private static readonly Spki = 'spki'
-    private static readonly Pkcs8 = 'pkcs8'
-    private static readonly EpochIso = '1970-01-01T00:00:00.000Z'
-    private static readonly TempPrefix = 'icf-smoke-'
-    private static readonly KeysDirName = 'keys'
-    private static readonly SignaturesFileName = 'signatures.json'
-    private static readonly RegistryFileName = 'environments.json'
+    private static readonly HealthOk = 200
+    private static readonly RetryAttempts = 30
+    private static readonly RetryIntervalMs = 2000
+    private static readonly Unreachable = 'unreachable'
 
-    /** Chromium host-resolver rules mapping the IdP + both env browser hosts to loopback, derived from the name
-     *  constants so they can never drift from the rendered Ingress hosts. */
-    private static HostResolverRules(): string
-    {
-        const S = InClusterFederationSmoke
-        const hosts = [
-            K8sManifestBuilder.IdpBrowserHostOf(S.TenantId, S.BaseDomain),
-            K8sManifestBuilder.EnvBrowserHostOf(S.EnvAName, S.BaseDomain),
-            K8sManifestBuilder.EnvBrowserHostOf(S.EnvBName, S.BaseDomain),
-        ]
-        return S.HostResolverFlag + hosts.map(h => S.MapPrefix + h + S.MapSuffix).join(S.RuleSeparator)
-    }
+    private static readonly ExternalScheme = 'https'
+    private static readonly SchemeSeparator = '://'
+    private static readonly HostResolverFlag = '--host-resolver-rules='
+    private static readonly MapPrefix = 'MAP '
+    private static readonly MapSuffix = ' 127.0.0.1'
+    private static readonly RuleSeparator = ', '
     private static readonly BeginPath = '/auth/oidc/begin?environment='
     private static readonly SessionPath = '/auth/session'
     private static readonly CallbackPathFragment = '/auth/oidc/callback'
@@ -181,33 +120,48 @@ export class InClusterFederationSmoke
     private static readonly CallbackWaitMs = 45000
     private static readonly SsoSettleMs = 1500
 
+    private static readonly EmptyString = ''
+    private static readonly Space = ' '
+    private static readonly Comma = ','
     private static readonly PassTag = 'PASS '
     private static readonly FailTag = 'FAIL '
+    private static readonly SkipTag = 'SKIP '
     private static readonly DetailSep = ' -- '
+    private static readonly KeysTag = 'keys='
+    private static readonly HostsTag = 'hosts='
     private static readonly CrashPrefix = 'smoke crashed: '
-    private static readonly TeardownWarn = 'WARN best-effort teardown failed for '
+    private static readonly MissingConfigPrefix = 'federation smoke not configured; set '
     private static readonly OverallPass = 'OVERALL PASS'
     private static readonly OverallFail = 'OVERALL FAIL'
+    private static readonly ExpectedTlsKeys = ['ca.crt', 'server.crt', 'server.key']
+    private static readonly ExpectedCaKeys = ['ca.crt']
     private static readonly Labels = {
-        Cluster: 'kind cluster created with the :443 mapping and the images loaded',
-        Ingress: 'ingress-nginx installed with --enable-ssl-passthrough and ready',
-        Idp: 'tenant IdP provisioned in-cluster with a dual-SAN cert and a browser base domain',
-        Realm: 'realm + owner account seeded through the IdP Ingress (passthrough)',
-        TenantAdmin: 'tenant-admin pod rolled out with spec.idp (ca.crt-only + admin-token Secrets) and is healthy over port-forward',
-        EnvA: 'env A created in-cluster and federated to the tenant IdP',
-        EnvB: 'env B created in-cluster and federated to the tenant IdP',
+        IdpPassthrough: 'idp: Ingress serves idp-<tenant>.<baseDomain> with ssl-passthrough',
+        IdpTls: 'idp: TLS Secret carries exactly server.crt/server.key/ca.crt',
+        IdpAdmin: 'idp: admin-token Secret exists',
+        TenantAdminRollout: 'tenant-admin: deployment rolled out',
+        CaOnly: 'tenant-admin: console CA Secret is ca.crt-ONLY',
+        TokenSecret: 'tenant-admin: admin-token Secret copy exists in pragmatic-system',
+        NoTlsMount: 'tenant-admin: pod never mounts the IdP TLS Secret',
+        Healthy: 'tenant-admin: /healthz answers over port-forward',
+        EnvIngressA: 'env A: TLS-terminating Ingress serves <env>.<baseDomain>',
+        EnvIngressB: 'env B: TLS-terminating Ingress serves <env>.<baseDomain>',
         LoginForm: 'env A: browser redirected to the IdP host and the login form rendered',
         SessionA: 'env A: full OIDC login; /auth/session names the IdP account principal in env A',
         Sso: 'env B: rode the IdP SSO cookie with NO login form',
         SessionB: 'env B: /auth/session names the same IdP account principal in env B',
     }
+    private static readonly Skips = [
+        'federation: kind cluster + ingress-nginx --enable-ssl-passthrough install -- needs an e2e backend cluster bring-up API (in-process setup retired to pragmatic-platform-admin)',
+        'federation: in-cluster IdP provisioning (dual-SAN cert) + realm/owner seeding -- needs an e2e backend IdP bring-up API and an IdP admin-credential inspection endpoint',
+        'federation: tenant-admin deploy via TenantAdminBootstrap with spec.idp -- needs an e2e backend tenant-console install API',
+        'federation: create two hive-bound in-cluster environments federated to the IdP -- needs an e2e hive-bound environment bring-up API (API Create covered by environment-service.test.ts)',
+        'federation: teardown of envs/cluster -- the probe does not own the lifecycle (no bring-up API)',
+    ]
 
     private failed = false
-    private tempDir: string | undefined
     private forward: ChildProcess | undefined
     private readonly exec = new NodeExecFile()
-    private readonly kind = new KindCli(this.exec)
-    private readonly kubectl = new KubectlCli(InClusterFederationSmoke.Context)
 
     public static IsEntryPoint(): boolean
     {
@@ -224,50 +178,26 @@ export class InClusterFederationSmoke
     public async Run(): Promise<boolean>
     {
         const S = InClusterFederationSmoke
-        let service: EnvironmentService | undefined
-        const created: string[] = []
+        const tenantId = process.env[S.TenantEnv]
+        const envA = process.env[S.EnvAEnv]
+        const envB = process.env[S.EnvBEnv]
+        if (tenantId === undefined || envA === undefined || envB === undefined)
+        {
+            console.log(S.MissingConfigPrefix + [S.TenantEnv, S.EnvAEnv, S.EnvBEnv].join(S.Comma + S.Space))
+            return false
+        }
+        const baseDomain = process.env[S.BaseDomainEnv] ?? S.DefaultBaseDomain
         try
         {
-            this.tempDir = await mkdtemp(join(tmpdir(), S.TempPrefix))
-            await this.kind.CreateCluster(S.ClusterName, { extraPortMappings: [S.HttpsPort] })
-            for (const image of [S.ServerImage, S.TenantAdminImage, S.IdpImage])
+            await this.ProbeIdp(tenantId, baseDomain)
+            await this.ProbeTenantAdmin(tenantId)
+            await this.ProbeEnvIngress(envA, baseDomain, S.Labels.EnvIngressA)
+            await this.ProbeEnvIngress(envB, baseDomain, S.Labels.EnvIngressB)
+            await this.DriveBrowser(tenantId, baseDomain, envA, envB)
+            for (const skip of S.Skips)
             {
-                await this.kind.LoadImage(image, S.ClusterName)
+                console.log(S.SkipTag + skip)
             }
-            // The IdP's and the console's database sidecars run the development pragmatic-postgres image.
-            await this.kind.LoadImage(IdpDatabaseSecret.DevImage, S.ClusterName)
-            this.Expect(S.Labels.Cluster, true)
-
-            await this.InstallIngress()
-            this.Expect(S.Labels.Ingress, true)
-
-            const seeds = new InClusterIdpSeedSource(undefined, S.BaseDomain)
-            const idpDriver = new InClusterIdpDriver(this.kubectl, new K8sManifestBuilder(), seeds, S.HiveId, S.IdpImage)
-            const result = await idpDriver.EnsureRunning({ tenantId: S.TenantId, displayName: S.TenantId, takenPorts: [] })
-            const connection = result.connection
-            this.Expect(S.Labels.Idp, connection.baseDomain === S.BaseDomain && connection.browserBaseUrl.includes(S.BaseDomain), connection.browserBaseUrl)
-
-            const adminClient = new IdpAdminClient({ baseUrl: connection.browserBaseUrl, adminToken: connection.adminToken, ca: connection.ca })
-            const password = randomBytes(S.PasswordBytes).toString(S.Hex)
-            await this.Retry(async () =>
-            {
-                await adminClient.EnsureRealm(S.TenantId, S.TenantId)
-            })
-            await adminClient.SeedAccount(S.TenantId, { email: S.OwnerEmail, principalId: S.OwnerPrincipal, displayName: S.OwnerName, password })
-            this.Expect(S.Labels.Realm, true)
-
-            await this.DeployTenantAdmin(connection)
-            this.Expect(S.Labels.TenantAdmin, true)
-
-            service = await this.ComposeService(connection, adminClient)
-            await service.Create(S.EnvAName, Template.DevBlank, EnvType.Development, undefined, S.HiveId)
-            created.push(S.EnvAName)
-            this.Expect(S.Labels.EnvA, true)
-            await service.Create(S.EnvBName, Template.DevBlank, EnvType.Development, undefined, S.HiveId)
-            created.push(S.EnvBName)
-            this.Expect(S.Labels.EnvB, true)
-
-            await this.DriveBrowser(password)
         }
         catch (err)
         {
@@ -277,81 +207,128 @@ export class InClusterFederationSmoke
         finally
         {
             this.StopForward()
-            for (const name of created)
-            {
-                await this.BestEffort(name, async () =>
-                {
-                    await service?.Delete(name)
-                })
-            }
-            await this.BestEffort(S.ClusterName, async () =>
-            {
-                await this.kind.DeleteCluster(S.ClusterName)
-            })
-            if (this.tempDir !== undefined)
-            {
-                const dir = this.tempDir
-                await this.BestEffort(dir, async () =>
-                {
-                    await rm(dir, { recursive: true, force: true })
-                })
-            }
         }
         return !this.failed
     }
 
-    /** Applies the kind-flavoured ingress-nginx, turns on SSL passthrough on the controller, and waits for it. */
-    private async InstallIngress(): Promise<void>
+    /** The IdP namespace's Ingress is ssl-passthrough for the browser host; the TLS and admin Secrets are present (key names only). */
+    private async ProbeIdp(tenantId: string, baseDomain: string): Promise<void>
     {
         const S = InClusterFederationSmoke
-        await this.Kubectl([S.ApplyVerb, S.FileFlag, S.IngressManifestUrl])
-        await this.Kubectl([S.PatchVerb, S.DeploymentKind, S.IngressDeployment, S.NamespaceFlag, S.IngressNamespace, S.TypeFlag, S.PatchFlag, S.PassthroughPatch])
-        await this.Kubectl([S.WaitVerb, S.NamespaceFlag, S.IngressNamespace, S.ReadyCondition, S.PodKind, S.SelectorFlag + S.ControllerSelector, S.WaitTimeout])
+        const ns = S.IdpNamePrefix + tenantId
+        const hosts = (await this.Kubectl(S.GetVerb, S.IngressKind, S.NamespaceFlag, ns, S.OutputFlag, S.IngressHostsJsonPath)).trim().split(S.Space)
+        const passthrough = (await this.Kubectl(S.GetVerb, S.IngressKind, S.NamespaceFlag, ns, S.OutputFlag, S.PassthroughJsonPath)).trim()
+        this.Expect(S.Labels.IdpPassthrough, hosts.includes(S.IdpHostOf(tenantId, baseDomain)) && passthrough.split(S.Space).every(v => v === S.PassthroughTrue), S.HostsTag + hosts.join(S.Comma))
+        const tlsKeys = await this.SecretKeys(ns, ns + S.TlsSecretSuffix)
+        this.Expect(S.Labels.IdpTls, tlsKeys.join(S.Comma) === S.ExpectedTlsKeys.join(S.Comma), S.KeysTag + tlsKeys.join(S.Comma))
+        this.Expect(S.Labels.IdpAdmin, (await this.SecretKeys(ns, ns + S.AdminSecretSuffix)).length > 0)
     }
 
-    /** Renders the tenant-admin bootstrap with the minted IdP material, applies it, and proves the pod is healthy over a port-forward. */
-    private async DeployTenantAdmin(connection: IdpConnection): Promise<void>
+    /** The tenant-admin deployment is rolled out with ca.crt-only + admin-token Secrets, never the IdP TLS Secret, and is healthy over a port-forward. */
+    private async ProbeTenantAdmin(tenantId: string): Promise<void>
     {
         const S = InClusterFederationSmoke
-        const pair = generateKeyPairSync(S.Ed25519)
-        const trustRoot = pair.publicKey.export({ type: S.Spki, format: S.Pem }).toString()
-        const bootstrap = await new TenantAdminBootstrap(new SmokeRegistrar()).GenerateBootstrap({
-            tenant: InClusterFederationSmoke.Tenant(),
-            hive: InClusterFederationSmoke.Hive(),
-            tenantAdminImage: S.TenantAdminImage,
-            postgresImage: IdpDatabaseSecret.DevImage,
-            tenantPlanePort: S.TenantPlanePort,
-            baseDomain: S.BaseDomain,
-            externalScheme: S.ExternalScheme,
-            channelUrl: S.ChannelUrl,
-            idp: {
-                image: S.IdpImage,
-                port: S.IdpPort,
-                tlsSecretName: InClusterIdpSeedSource.TlsSecretNameOf(S.TenantId),
-                adminTokenSecretName: InClusterIdpSeedSource.AdminSecretNameOf(S.TenantId),
-                adminTokenRef: S.IdpTokenRef,
-                ca: connection.ca,
-                adminToken: connection.adminToken,
-            },
-            trustRootPublicKey: trustRoot,
-        })
-        await this.kubectl.Apply(bootstrap.manifest)
-        await this.kubectl.Apply(bootstrap.secrets.RenderManifest())
-        const name = K8sManifestBuilder.TenantAdminNameOf(S.TenantId)
-        await this.kubectl.RolloutStatus(K8sManifestBuilder.SystemNamespace, name)
-        this.forward = this.StartForward(K8sManifestBuilder.SystemNamespace, name, S.TenantPlanePort)
-        const port = await InClusterFederationSmoke.LocalPortOf(this.forward)
+        const name = S.TenantAdminPrefix + tenantId
+        const ns = S.SystemNamespace
+        const rollout = await this.Attempt(() => this.Kubectl(S.RolloutVerb, S.StatusVerb, S.DeploymentPrefix + name, S.NamespaceFlag, ns, S.RolloutTimeout))
+        this.Expect(S.Labels.TenantAdminRollout, rollout.ok, rollout.ok ? S.EmptyString : rollout.detail)
+        const caKeys = await this.SecretKeys(ns, name + S.ConsoleIdpCaSuffix)
+        this.Expect(S.Labels.CaOnly, caKeys.join(S.Comma) === S.ExpectedCaKeys.join(S.Comma), S.KeysTag + caKeys.join(S.Comma))
+        this.Expect(S.Labels.TokenSecret, (await this.SecretKeys(ns, name + S.ConsoleIdpTokenSuffix)).length > 0)
+        const volumes = await this.Kubectl(S.GetVerb, S.DeploymentKind, name, S.NamespaceFlag, ns, S.OutputFlag, S.PodSpecJsonPath)
+        this.Expect(S.Labels.NoTlsMount, !volumes.includes(S.IdpNamePrefix + tenantId + S.TlsSecretSuffix))
+        this.forward = this.StartForward(ns, name, S.TenantPlanePort)
+        const port = await S.LocalPortOf(this.forward)
         const status = await this.Retry(async () => this.HealthStatus(port))
-        if (status !== InClusterFederationSmoke.HealthOk)
+        this.Expect(S.Labels.Healthy, status === S.HealthOk, S.DetailStatus + String(status))
+    }
+
+    /** The environment's Ingress serves <env>.<baseDomain> and is NOT ssl-passthrough (the controller terminates TLS for the HTTP env server). */
+    private async ProbeEnvIngress(envName: string, baseDomain: string, label: string): Promise<void>
+    {
+        const S = InClusterFederationSmoke
+        const ns = S.EnvNamespacePrefix + envName
+        const hosts = (await this.Kubectl(S.GetVerb, S.IngressKind, S.NamespaceFlag, ns, S.OutputFlag, S.IngressHostsJsonPath)).trim().split(S.Space)
+        const passthrough = (await this.Kubectl(S.GetVerb, S.IngressKind, S.NamespaceFlag, ns, S.OutputFlag, S.PassthroughJsonPath)).trim()
+        this.Expect(label, hosts.includes(S.EnvHostOf(envName, baseDomain)) && !passthrough.split(S.Space).includes(S.PassthroughTrue), S.HostsTag + hosts.join(S.Comma))
+    }
+
+    /** Real Chromium through the Ingress hosts: full login at env A, then env B on the IdP SSO cookie. Skipped (printed) when the owner credentials are not configured. */
+    private async DriveBrowser(tenantId: string, baseDomain: string, envA: string, envB: string): Promise<void>
+    {
+        const S = InClusterFederationSmoke
+        const email = process.env[S.OwnerEmailEnv]
+        const passwordFile = process.env[S.OwnerPasswordFileEnv]
+        if (email === undefined || passwordFile === undefined)
         {
-            throw new Error(InClusterFederationSmoke.HealthFailed + String(status))
+            console.log(S.SkipTag + S.Labels.SessionA + S.DetailSep + S.MissingConfigPrefix + S.OwnerEmailEnv + S.Comma + S.Space + S.OwnerPasswordFileEnv)
+            return
+        }
+        const password = readFileSync(passwordFile, S.Utf8).trim()
+        const principal = process.env[S.OwnerPrincipalEnv] ?? S.DefaultOwnerPrincipal
+        const idpHost = S.IdpHostOf(tenantId, baseDomain)
+        const rules = [idpHost, S.EnvHostOf(envA, baseDomain), S.EnvHostOf(envB, baseDomain)].map(h => S.MapPrefix + h + S.MapSuffix).join(S.RuleSeparator)
+        const browser = await chromium.launch({ args: [S.HostResolverFlag + rules] })
+        try
+        {
+            const context = await browser.newContext({ ignoreHTTPSErrors: true })
+            const pageA = await context.newPage()
+            await pageA.goto(S.OriginOf(envA, baseDomain) + S.BeginPath + encodeURIComponent(envA))
+            await IdpLoginPage.WaitForForm(pageA, S.FormWaitMs)
+            this.Expect(S.Labels.LoginForm, new URL(pageA.url()).host.startsWith(idpHost))
+            await IdpLoginPage.Submit(pageA, email, password)
+            await pageA.waitForURL(url => url.pathname.includes(S.CallbackPathFragment), { timeout: S.CallbackWaitMs })
+            await this.AssertSession(context, pageA, S.OriginOf(envA, baseDomain), envA, principal, S.Labels.SessionA)
+
+            const pageB = await context.newPage()
+            await pageB.goto(S.OriginOf(envB, baseDomain) + S.BeginPath + encodeURIComponent(envB))
+            await pageB.waitForURL(url => url.pathname.includes(S.CallbackPathFragment), { timeout: S.CallbackWaitMs })
+            await pageB.waitForTimeout(S.SsoSettleMs)
+            this.Expect(S.Labels.Sso, (await pageB.$(IdpLoginPage.EmailSelector)) === null)
+            await this.AssertSession(context, pageB, S.OriginOf(envB, baseDomain), envB, principal, S.Labels.SessionB)
+        }
+        finally
+        {
+            await browser.close()
         }
     }
 
-    private static readonly HealthOk = 200
-    private static readonly HealthFailed = 'tenant-admin /healthz status '
-    private static readonly RetryAttempts = 30
-    private static readonly RetryIntervalMs = 2000
+    /** The callback page body is JSON carrying the session token; /auth/session with that cookie must name the IdP account's principal in this environment. */
+    private async AssertSession(context: BrowserContext, page: Page, origin: string, envName: string, principal: string, label: string): Promise<void>
+    {
+        const S = InClusterFederationSmoke
+        const body = JSON.parse(await page.innerText(S.BodySelector)) as Record<string, unknown>
+        const cookie = S.SessionCookieName + S.CookieJoin + envName + S.TokenSep + String(body[S.TokenKey])
+        const session = await context.request.get(origin + S.SessionPath, { headers: { [S.CookieHeader]: cookie } })
+        const info = (await session.json()) as Record<string, unknown>
+        const ok = session.ok() && info[S.PrincipalIdKey] === principal && info[S.TenantKey] === envName
+        this.Expect(label, ok, S.DetailStatus + String(session.status()) + S.DetailPrincipal + String(info[S.PrincipalIdKey]) + S.DetailTenant + String(info[S.TenantKey]))
+    }
+
+    private static IdpHostOf(tenantId: string, baseDomain: string): string
+    {
+        const S = InClusterFederationSmoke
+        return S.IdpBrowserHostPrefix + tenantId + S.HostDot + baseDomain
+    }
+
+    private static EnvHostOf(envName: string, baseDomain: string): string
+    {
+        return envName + InClusterFederationSmoke.HostDot + baseDomain
+    }
+
+    private static OriginOf(envName: string, baseDomain: string): string
+    {
+        const S = InClusterFederationSmoke
+        return S.ExternalScheme + S.SchemeSeparator + S.EnvHostOf(envName, baseDomain)
+    }
+
+    /** A Secret's data key NAMES, sorted (values are never read into output). */
+    private async SecretKeys(namespace: string, secret: string): Promise<string[]>
+    {
+        const S = InClusterFederationSmoke
+        const out = await this.Kubectl(S.GetVerb, S.SecretKind, secret, S.NamespaceFlag, namespace, S.OutputFlag, S.DataJsonPath)
+        return out.trim() === S.EmptyString ? [] : Object.keys(JSON.parse(out) as Record<string, unknown>).sort()
+    }
 
     private async HealthStatus(port: number): Promise<number>
     {
@@ -360,91 +337,9 @@ export class InClusterFederationSmoke
         const response = await fetch(S.LoopbackHttp + String(port) + S.HealthPath).catch(() => undefined)
         if (response === undefined)
         {
-            throw new Error(S.HealthFailed + S.Unreachable)
+            throw new Error(S.Unreachable)
         }
         return response.status
-    }
-
-    /** The real EnvironmentService, wired as the tenant-admin pod wires it, but with the IdP admin client reaching the IdP through its Ingress. */
-    private async ComposeService(connection: IdpConnection, adminClient: IdpAdminClient): Promise<EnvironmentService>
-    {
-        const S = InClusterFederationSmoke
-        const dataRoot = this.tempDir as string
-        const keysDir = join(dataRoot, S.KeysDirName)
-        await mkdir(keysDir, { recursive: true })
-        const pair = generateKeyPairSync(S.Ed25519)
-        await writeFile(join(keysDir, S.SigningKeyRef + FileKeyStore.PublicSuffix), pair.publicKey.export({ type: S.Spki, format: S.Pem }), S.Utf8)
-        await writeFile(join(keysDir, S.SigningKeyRef + FileKeyStore.PrivateSuffix), pair.privateKey.export({ type: S.Pkcs8, format: S.Pem }), S.Utf8)
-        const hive = InClusterFederationSmoke.Hive()
-        const signatures = new FileSignatureStore(join(dataRoot, S.SignaturesFileName))
-        await new ImageSigner(new DockerImageDigest(), signatures, new FileKeyStore(keysDir)).Sign(EffectiveRegistry.For(hive).ImageRef(S.ServerImage), S.SigningKeyRef)
-        const directory = new SeededTenantDirectory({ tenant: InClusterFederationSmoke.Tenant(), hives: [hive] })
-        const docker = new DockerEnvAdapter(new DockerEnv())
-        const registry = new EnvironmentRegistry(join(dataRoot, S.RegistryFileName), docker)
-        await registry.Load()
-        const orchestrators = new PlatformHiveOrchestratorFactory(S.Context, dataRoot)
-        const placement = new EnvironmentPlacement(directory)
-        return new EnvironmentService(
-            registry,
-            new PortAllocator(S.EnvPortFloor, new NetPortProbe()),
-            new EnvironmentRuntimeResolver(new DockerEnvironmentRuntime(docker, new BundleBuilderAdapter()), new InClusterEnvironmentRuntime(orchestrators, placement, directory, new BundleBuilderAdapter()), directory, orchestrators),
-            new UserSeederAdapter(new UserSeeder()),
-            dataRoot,
-            new AdminProxy(new WsAdminConnector()),
-            directory,
-            new SmokeIdpService(connection),
-            () => adminClient)
-    }
-
-    /** Real Chromium through the Ingress hosts: full login at env A, then env B on the IdP SSO cookie. */
-    private async DriveBrowser(password: string): Promise<void>
-    {
-        const S = InClusterFederationSmoke
-        const browser = await chromium.launch({ args: [S.HostResolverRules()] })
-        try
-        {
-            const context = await browser.newContext({ ignoreHTTPSErrors: true })
-            const pageA = await context.newPage()
-            await pageA.goto(this.EnvOrigin(S.EnvAName) + S.BeginPath + encodeURIComponent(S.EnvAName))
-            await IdpLoginPage.WaitForForm(pageA, S.FormWaitMs)
-            this.Expect(S.Labels.LoginForm, new URL(pageA.url()).host.startsWith(K8sManifestBuilder.IdpBrowserHostOf(S.TenantId, S.BaseDomain)))
-            await IdpLoginPage.Submit(pageA, S.OwnerEmail, password)
-            await pageA.waitForURL(url => url.pathname.includes(S.CallbackPathFragment), { timeout: S.CallbackWaitMs })
-            await this.AssertSession(context, pageA, S.EnvAName, S.Labels.SessionA)
-
-            const pageB = await context.newPage()
-            await pageB.goto(this.EnvOrigin(S.EnvBName) + S.BeginPath + encodeURIComponent(S.EnvBName))
-            await pageB.waitForURL(url => url.pathname.includes(S.CallbackPathFragment), { timeout: S.CallbackWaitMs })
-            await pageB.waitForTimeout(S.SsoSettleMs)
-            this.Expect(S.Labels.Sso, (await pageB.$(IdpLoginPage.EmailSelector)) === null)
-            await this.AssertSession(context, pageB, S.EnvBName, S.Labels.SessionB)
-        }
-        finally
-        {
-            await browser.close()
-        }
-    }
-
-    /**
-     * The callback page body is JSON carrying the session token; /auth/session with that cookie must name the IdP account's principal
-     * (its subject, seeded as OwnerPrincipal) in this environment. The env server's whoami carries tenant + principal + expiry only;
-     * the email + name claims themselves are proven on the id_token by idp-sso-smoke.
-     */
-    private async AssertSession(context: BrowserContext, page: Page, envName: string, label: string): Promise<void>
-    {
-        const S = InClusterFederationSmoke
-        const body = JSON.parse(await page.innerText(S.BodySelector)) as Record<string, unknown>
-        const token = body[S.TokenKey]
-        const cookie = S.SessionCookieName + S.CookieJoin + envName + S.TokenSep + String(token)
-        const session = await context.request.get(this.EnvOrigin(envName) + S.SessionPath, { headers: { [S.CookieHeader]: cookie } })
-        const info = (await session.json()) as Record<string, unknown>
-        const ok = session.ok() && info[S.PrincipalIdKey] === S.OwnerPrincipal && info[S.TenantKey] === envName
-        this.Expect(label, ok, S.DetailStatus + String(session.status()) + S.DetailPrincipal + String(info[S.PrincipalIdKey]) + S.DetailTenant + String(info[S.TenantKey]))
-    }
-
-    private EnvOrigin(envName: string): string
-    {
-        return InClusterFederationSmoke.ExternalScheme + InClusterFederationSmoke.SchemeSeparator + K8sManifestBuilder.EnvBrowserHostOf(envName, InClusterFederationSmoke.BaseDomain)
     }
 
     private StartForward(namespace: string, deployment: string, targetPort: number): ChildProcess
@@ -473,6 +368,11 @@ export class InClusterFederationSmoke
                 clearTimeout(timer)
                 reject(err)
             })
+            child.on(S.ExitEvent, () =>
+            {
+                clearTimeout(timer)
+                reject(new Error(S.ForwardExitedMessage))
+            })
         })
     }
 
@@ -482,17 +382,31 @@ export class InClusterFederationSmoke
         this.forward = undefined
     }
 
-    private async Kubectl(args: string[]): Promise<void>
+    private async Kubectl(...args: string[]): Promise<string>
     {
         const S = InClusterFederationSmoke
         try
         {
-            await this.exec.Run(S.Kubectl, [S.ContextFlag, S.Context, ...args])
+            const { stdout } = await this.exec.Run(S.Kubectl, [S.ContextFlag, S.Context, ...args])
+            return stdout
         }
         catch (e: unknown)
         {
             const err = e as { stderr?: unknown; message?: unknown }
             throw new KubectlError(typeof err.stderr === 'string' && err.stderr.length > 0 ? err.stderr : String(err.message ?? e))
+        }
+    }
+
+    /** Runs an action; ok + its output, or not ok + the scrubbed error text. */
+    private async Attempt(action: () => Promise<string>): Promise<{ ok: boolean; detail: string }>
+    {
+        try
+        {
+            return { ok: true, detail: await action() }
+        }
+        catch (err)
+        {
+            return { ok: false, detail: KubectlError.Redact(err instanceof Error ? err.message : String(err)) }
         }
     }
 
@@ -515,46 +429,14 @@ export class InClusterFederationSmoke
         throw last
     }
 
-    private async BestEffort(what: string, action: () => Promise<void>): Promise<void>
-    {
-        try
-        {
-            await action()
-        }
-        catch (err)
-        {
-            console.log(InClusterFederationSmoke.TeardownWarn + what + InClusterFederationSmoke.DetailSep + KubectlError.Redact(err instanceof Error ? err.message : String(err)))
-        }
-    }
-
-    private Expect(label: string, ok: boolean, detail: string = ''): void
+    private Expect(label: string, ok: boolean, detail: string = InClusterFederationSmoke.EmptyString): void
     {
         const S = InClusterFederationSmoke
         if (!ok)
         {
             this.failed = true
         }
-        console.log((ok ? S.PassTag : S.FailTag) + label + (detail !== '' && !ok ? S.DetailSep + detail : ''))
-    }
-
-    private static Tenant(): TenantRecord
-    {
-        const S = InClusterFederationSmoke
-        return { id: S.TenantId, clientId: S.TenantId, displayName: S.TenantId, createdAt: S.EpochIso }
-    }
-
-    private static Hive(): HiveRecord
-    {
-        const S = InClusterFederationSmoke
-        return {
-            id: S.HiveId,
-            tenantId: S.TenantId,
-            displayName: S.HiveId,
-            cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach, configRef: S.Context },
-            registry: { mode: InfraMode.Attach },
-            trustRootRef: S.SigningKeyRef,
-            createdAt: S.EpochIso,
-        }
+        console.log((ok ? S.PassTag : S.FailTag) + label + (detail !== S.EmptyString && !ok ? S.DetailSep + detail : S.EmptyString))
     }
 }
 

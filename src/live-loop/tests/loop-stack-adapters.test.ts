@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { EnvType, Template } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
+import { EnvType, Template } from '../../runtime/wire/wire-types.js'
 import { KubectlLoopDatabase, LoopApiAnswers, StackLoopGraphs, TenantApiLoopEnvironments, type ILoopApi } from '../loop-stack-adapters.js'
-import type { ApiAnswer } from '../operator-api-client.js'
+import type { ApiAnswer } from '../../runtime/server/operator-api-client.js'
 
 class RecordingApi implements ILoopApi
 {

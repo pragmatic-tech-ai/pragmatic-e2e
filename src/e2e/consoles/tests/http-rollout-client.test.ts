@@ -1,323 +1,180 @@
 import { strict as assert } from 'node:assert'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, beforeEach, describe, it } from 'node:test'
-import { AgentChannelHost } from '@pragmatic-tech-ai/pragmatic-platform-link'
-import { LocalAgentChannelBackend } from '../../../../repos/pragmatic-platform-admin/src/local-agent-channel-backend.js'
-import { ClientRegistry } from '../../../../repos/pragmatic-platform-admin/src/client-registry.js'
-import { TenantRegistry } from '../../../../repos/pragmatic-platform-admin/src/tenant-registry.js'
-import { HiveRegistry } from '../../../../repos/pragmatic-platform-admin/src/hive-registry.js'
-import { PlatformDirectory } from '../../../../repos/pragmatic-platform-admin/src/platform-directory.js'
-import { HiveOrchestratorFactory, HiveBackend, InfraMode, RolloutAdoptionRefusedError, RolloutUnavailableError } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import type { PlatformDeploymentRegistry } from '../../../../repos/pragmatic-platform-admin/src/platform-deployment-registry.js'
-import { HttpRolloutClient } from '../../../../repos/pragmatic-tenant-admin/src/tenant-api/http-rollout-client.js'
-import { RolloutFixture } from '../../../../repos/pragmatic-platform-admin/src/tests/rollout-fixture.js'
+import { describe, it } from 'node:test'
+import { ConsoleTarget, ConsoleTargetEnv } from '../console-target.js'
 
-class Names
+/** A raw agent-channel answer; the body is parsed only when it is JSON. */
+class ChannelReply
 {
-    public static readonly HiveId = 'local1'
-    public static readonly SpacedHive = 'h 1'
-    public static readonly PlainHive = 'h1'
-    public static readonly OtherHive = 'other'
-    public static readonly Tenant = 't1'
-    public static readonly Secret = 'sekret'
-    public static readonly WrongToken = 'wrong'
-    public static readonly Version = '1.0.0'
-    public static readonly Image = 'img:1'
-    public static readonly Body = 'boom'
-    public static readonly MalformedPayload = '{"unexpected":true}'
-    public static readonly Loopback = '127.0.0.1'
-    public static readonly HttpPrefix = 'http://127.0.0.1:'
-    public static readonly DeadBase = 'http://127.0.0.1:1'
-    public static readonly Utf8 = 'utf8'
-    public static readonly MethodGet = 'GET'
+    public constructor(public readonly Status: number, public readonly Json: unknown)
+    {
+    }
+}
+
+/** Plays the hive's agent against the platform's hive-initiated rollout channel: bearer in the header, hive in the path. */
+class AgentChannel
+{
+    private static readonly Prefix = '/agent/hives/'
+    private static readonly AdoptableSegment = '/adoptable'
+    private static readonly StatusSegment = '/status'
+    private static readonly AdoptSegment = '/adopt'
+    private static readonly LedgerSegment = '/ledger'
+    private static readonly LimitQuery = '?limit='
+    private static readonly AuthorizationHeader = 'Authorization'
+    private static readonly BearerPrefix = 'Bearer '
+    private static readonly ContentTypeHeader = 'Content-Type'
+    private static readonly JsonType = 'application/json'
+    private static readonly MethodGet = 'GET'
+    private static readonly MethodPost = 'POST'
+    private static readonly VersionKey = 'version'
+
+    public constructor(private readonly baseUrl: string, private readonly hiveId: string, private readonly token: string)
+    {
+    }
+
+    public Adoptable(): Promise<ChannelReply>
+    {
+        return this.Send(AgentChannel.MethodGet, AgentChannel.AdoptableSegment)
+    }
+
+    public Status(): Promise<ChannelReply>
+    {
+        return this.Send(AgentChannel.MethodGet, AgentChannel.StatusSegment)
+    }
+
+    public Adopt(version: string): Promise<ChannelReply>
+    {
+        return this.Send(AgentChannel.MethodPost, AgentChannel.AdoptSegment, JSON.stringify({ [AgentChannel.VersionKey]: version }))
+    }
+
+    public Ledger(limit: number): Promise<ChannelReply>
+    {
+        return this.Send(AgentChannel.MethodGet, AgentChannel.LedgerSegment + AgentChannel.LimitQuery + limit)
+    }
+
+    /** The same channel with a different bearer (to prove the platform rejects it). */
+    public WithToken(token: string): AgentChannel
+    {
+        return new AgentChannel(this.baseUrl, this.hiveId, token)
+    }
+
+    private async Send(method: string, segment: string, body?: string): Promise<ChannelReply>
+    {
+        const headers: Record<string, string> = { [AgentChannel.AuthorizationHeader]: AgentChannel.BearerPrefix + this.token }
+        if (body !== undefined)
+        {
+            headers[AgentChannel.ContentTypeHeader] = AgentChannel.JsonType
+        }
+        const response = await fetch(this.baseUrl + AgentChannel.Prefix + encodeURIComponent(this.hiveId) + segment, { method, headers, body })
+        const text = await response.text()
+        let json: unknown
+        try
+        {
+            json = text === '' ? undefined : JSON.parse(text)
+        }
+        catch
+        {
+            json = undefined
+        }
+        return new ChannelReply(response.status, json)
+    }
+}
+
+/** Black-box assertions on the rollout outcome a hive's agent observes through the platform's agent channel. */
+class Rollout
+{
+    public static readonly Target = new ConsoleTarget()
+    public static readonly ChannelVars: readonly string[] = [ConsoleTargetEnv.AgentChannelUrl, ConsoleTargetEnv.RolloutHiveId, ConsoleTargetEnv.RolloutHiveTokenFile]
+    public static readonly AdoptVars: readonly string[] = [...Rollout.ChannelVars, ConsoleTargetEnv.PlatformUrl, ConsoleTargetEnv.OperatorEmail, ConsoleTargetEnv.OperatorPasswordFile, ConsoleTargetEnv.TenantId, ConsoleTargetEnv.RolloutVersion]
+    public static readonly GatingPathPrefix = '/api/tenants/'
+    public static readonly GatingPathSuffix = '/gating'
     public static readonly MethodPost = 'POST'
-    public static readonly BearerPrefix = 'Bearer '
-    public static readonly AdoptPath = '/agent/hives/h%201/adopt'
-    public static readonly StatusPath = '/agent/hives/h%201/status'
-    public static readonly TempPrefix = 'http-rollout-'
-    public static readonly Acme = 'acme'
-    public static readonly AcmeName = 'Acme'
-    public static readonly TenantName = 'T'
-    public static readonly HiveName = 'L'
-    public static readonly ClientsFile = 'clients.json'
-    public static readonly TenantsFile = 'tenants.json'
-    public static readonly HivesFile = 'hives.json'
-    public static readonly Status204 = 204
-    public static readonly Status500 = 500
-    public static readonly Status200 = 200
-    public static readonly LedgerPath = '/agent/hives/h1/ledger?limit=5'
-    public static readonly LedgerPayload = '[{"version":"1.0.0","action":"adopted","at":"2026-01-01T00:00:00.000Z"}]'
-    public static readonly LedgerMissingVersion = '[{"action":"adopted","at":"x"}]'
-    public static readonly LedgerLimit = 5
-    public static readonly LedgerLeakyPayload = '[{"version":"1.0.0","action":"adopted","at":"x","tenantId":"t9","id":"r1"}]'
-    public static readonly LedgerBadAction = '[{"version":"1.0.0","action":"bogus","at":"x"}]'
-    public static readonly LedgerBadHive = '[{"version":"1.0.0","action":"adopted","at":"x","hiveId":7}]'
-    public static readonly TenantKey = 'tenantId'
+    public static readonly MethodDelete = 'DELETE'
+    public static readonly VersionKey = 'version'
     public static readonly IdKey = 'id'
-    public static readonly LedgerClampPath = '/agent/hives/h1/ledger?limit=0'
-}
+    public static readonly ActionKey = 'action'
+    public static readonly AtKey = 'at'
+    public static readonly TargetVersionKey = 'targetVersion'
+    public static readonly AdoptedAction = 'adopted'
+    public static readonly NeverGatedVersion = '0.0.0-e2e-never-gated'
+    public static readonly WrongToken = 'wrong'
+    public static readonly StatusNoContent = 204
+    public static readonly StatusOk = 200
+    public static readonly StatusUnauthorized = 401
+    public static readonly StatusForbidden = 403
+    public static readonly LedgerLimit = 5
+    public static readonly SkipPublish = 'needs a version-publish route (PlatformDeploymentRegistry.Publish is in-process only; the suite gates a version already published to the release channel, named by E2E_CONSOLES_ROLLOUT_VERSION).'
 
-/** A canned channel that records requests and answers a fixed status. */
-class StubChannel
-{
-    public readonly Seen: Array<{ method: string; url: string; authorization: string | undefined; body: string }> = []
-    private server: Server | undefined
-
-    public constructor(private readonly status: number, private readonly payload: string = Names.Body)
+    public static Channel(): AgentChannel
     {
+        const T = Rollout.Target
+        return new AgentChannel(T.Value(ConsoleTargetEnv.AgentChannelUrl), T.Value(ConsoleTargetEnv.RolloutHiveId), T.Secret(ConsoleTargetEnv.RolloutHiveTokenFile))
     }
 
-    public async Start(): Promise<string>
+    public static GatingPath(tenantId: string): string
     {
-        const server = createServer((req: IncomingMessage, res: ServerResponse) =>
-        {
-            const chunks: Buffer[] = []
-            req.on('data', c => chunks.push(c as Buffer))
-            req.on('end', () =>
-            {
-                this.Seen.push({ method: req.method ?? '', url: req.url ?? '', authorization: req.headers.authorization, body: Buffer.concat(chunks).toString(Names.Utf8) })
-                res.writeHead(this.status)
-                res.end(this.payload)
-            })
-        })
-        this.server = server
-        await new Promise<void>(r => server.listen(0, Names.Loopback, r))
-        return Names.HttpPrefix + (server.address() as AddressInfo).port
+        return Rollout.GatingPathPrefix + encodeURIComponent(tenantId) + Rollout.GatingPathSuffix
     }
 
-    public async Stop(): Promise<void>
+    public static Entries(reply: ChannelReply): Array<Record<string, unknown>>
     {
-        this.server!.closeAllConnections()
-        await new Promise<void>(r => this.server!.close(() => r()))
+        assert.equal(reply.Status, Rollout.StatusOk)
+        assert.ok(Array.isArray(reply.Json), 'a JSON array')
+        return reply.Json as Array<Record<string, unknown>>
     }
 }
 
-describe('HttpRolloutClient against a real AgentChannelHost', () =>
+describe('Rollout over the hive agent channel (black-box)', () =>
 {
-    let host: AgentChannelHost
-    let deployments: PlatformDeploymentRegistry
-    let parent: string
-    let client: HttpRolloutClient
-
-    beforeEach(async () =>
-    {
-        parent = mkdtempSync(join(tmpdir(), Names.TempPrefix))
-        const directory = new PlatformDirectory(
-            new ClientRegistry(join(parent, Names.ClientsFile)),
-            new TenantRegistry(join(parent, Names.TenantsFile)),
-            new HiveRegistry(join(parent, Names.HivesFile)),
-            { List: () => [] })
-        await directory.Load()
-        await directory.RecordClient({ id: Names.Acme, displayName: Names.AcmeName })
-        await directory.CreateTenant({ id: Names.Tenant, clientId: Names.Acme, displayName: Names.TenantName })
-        await directory.CreateHive({ id: Names.HiveId, tenantId: Names.Tenant, displayName: Names.HiveName, cluster: { backend: HiveBackend.Local, mode: InfraMode.Attach }, registry: { mode: InfraMode.Provision } })
-        deployments = await RolloutFixture.Create(parent, directory, new HiveOrchestratorFactory())
-        const token = await deployments.RegisterHive(Names.HiveId)
-        host = new AgentChannelHost(new LocalAgentChannelBackend(deployments))
-        await host.Listen(0, Names.Loopback)
-        client = new HttpRolloutClient(Names.HttpPrefix + host.Address().port, token, Names.HiveId)
-    })
-
-    afterEach(async () =>
-    {
-        await host.Close()
-        rmSync(parent, { recursive: true, force: true })
-    })
-
-    it('lists adoptable versions, adopts one and reads the status', async () =>
-    {
-        await deployments.Publish(Names.Version, Names.Image)
-        await deployments.Gate(Names.Tenant, Names.Version)
-        assert.deepEqual((await client.ManifestsFor(Names.Tenant)).map(m => m.id), [Names.Version])
-        await client.AdoptTarget(Names.HiveId, Names.Version)
-        assert.equal((await client.StatusFor(Names.HiveId)).targetVersion, Names.Version)
-    })
-
-    it('throws RolloutAdoptionRefusedError for a non-gated version and records nothing', async () =>
-    {
-        await deployments.Publish(Names.Version, Names.Image)
-        await assert.rejects(() => client.AdoptTarget(Names.HiveId, Names.Version), RolloutAdoptionRefusedError)
-        assert.equal(deployments.TargetFor(Names.HiveId), undefined)
-    })
-
-    it('throws RolloutUnavailableError with a wrong token (401)', async () =>
-    {
-        const bad = new HttpRolloutClient(Names.HttpPrefix + host.Address().port, Names.WrongToken, Names.HiveId)
-        await assert.rejects(() => bad.StatusFor(Names.HiveId), RolloutUnavailableError)
-    })
-
-    it('throws RolloutUnavailableError when the channel is unreachable', async () =>
-    {
-        const dead = new HttpRolloutClient(Names.DeadBase, 'x', Names.HiveId)
-        await assert.rejects(() => dead.ManifestsFor(Names.Tenant), RolloutUnavailableError)
-    })
-})
-
-describe('HttpRolloutClient request shape', () =>
-{
-    it('sends the bearer only in the Authorization header, to the right routes', async () =>
-    {
-        const stub = new StubChannel(Names.Status204)
-        const base = await stub.Start()
-        try
+    it('lists a gated version as adoptable, adopts it, and reads the target in the status and ledger',
+        { skip: Rollout.Target.SkipUnless(Rollout.AdoptVars) },
+        async () =>
         {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.SpacedHive)
-            await c.AdoptTarget(Names.SpacedHive, Names.Version)
-            await assert.rejects(() => c.StatusFor(Names.SpacedHive))
-            assert.equal(stub.Seen[0]!.method, Names.MethodPost)
-            assert.equal(stub.Seen[0]!.url, Names.AdoptPath)
-            assert.deepEqual(JSON.parse(stub.Seen[0]!.body), { version: Names.Version })
-            assert.equal(stub.Seen[1]!.method, Names.MethodGet)
-            assert.equal(stub.Seen[1]!.url, Names.StatusPath)
-            for (const s of stub.Seen)
-            {
-                assert.equal(s.authorization, Names.BearerPrefix + Names.Secret)
-                assert.ok(!s.url.includes(Names.Secret))
-            }
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
-
-    it('maps a 5xx to RolloutUnavailableError without leaking the body or token', async () =>
-    {
-        const stub = new StubChannel(Names.Status500)
-        const base = await stub.Start()
-        try
-        {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            await assert.rejects(() => c.StatusFor(Names.PlainHive), (e: Error) => e instanceof RolloutUnavailableError && !e.message.includes(Names.Body) && !e.message.includes(Names.Secret))
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
-
-    it('refuses a call for a different hive than the one it is bound to', async () =>
-    {
-        const stub = new StubChannel(Names.Status204)
-        const base = await stub.Start()
-        try
-        {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            await assert.rejects(() => c.AdoptTarget(Names.OtherHive, Names.Version))
-            await assert.rejects(() => c.StatusFor(Names.OtherHive))
-            assert.equal(stub.Seen.length, 0)
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
-
-    it('throws RolloutUnavailableError on a malformed 200 payload', async () =>
-    {
-        const stub = new StubChannel(Names.Status200, Names.MalformedPayload)
-        const base = await stub.Start()
-        try
-        {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            await assert.rejects(() => c.ManifestsFor(Names.Tenant), RolloutUnavailableError)
-            await assert.rejects(() => c.StatusFor(Names.PlainHive), RolloutUnavailableError)
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
-})
-
-describe('HttpRolloutClient LedgerFor', () =>
-{
-    it('parses a well-formed ledger array and requests it with the limit', async () =>
-    {
-        const stub = new StubChannel(Names.Status200, Names.LedgerPayload)
-        const base = await stub.Start()
-        try
-        {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            const dtos = await c.LedgerFor(Names.PlainHive, Names.LedgerLimit)
-            assert.deepEqual(dtos.map(d => d.version), [Names.Version])
-            assert.equal(stub.Seen[0]!.method, Names.MethodGet)
-            assert.equal(stub.Seen[0]!.url, Names.LedgerPath)
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
-
-    it('rejects a non-array or element-missing-version body with RolloutUnavailableError', async () =>
-    {
-        for (const payload of [Names.MalformedPayload, Names.LedgerMissingVersion, Names.LedgerBadAction, Names.LedgerBadHive])
-        {
-            const stub = new StubChannel(Names.Status200, payload)
-            const base = await stub.Start()
+            const T = Rollout.Target
+            const operator = await T.Operator()
+            const tenantId = T.Value(ConsoleTargetEnv.TenantId)
+            const version = T.Value(ConsoleTargetEnv.RolloutVersion)
+            const channel = Rollout.Channel()
+            const gated = await operator.Call(Rollout.MethodPost, Rollout.GatingPath(tenantId), { [Rollout.VersionKey]: version })
+            assert.equal(gated.status, Rollout.StatusNoContent)
             try
             {
-                const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-                await assert.rejects(() => c.LedgerFor(Names.PlainHive, Names.LedgerLimit), RolloutUnavailableError)
+                assert.ok(Rollout.Entries(await channel.Adoptable()).some(m => m[Rollout.IdKey] === version), 'the gated version is adoptable')
+                assert.equal((await channel.Adopt(version)).Status, Rollout.StatusNoContent)
+                const status = await channel.Status()
+                assert.equal(status.Status, Rollout.StatusOk)
+                assert.equal((status.Json as Record<string, unknown>)[Rollout.TargetVersionKey], version)
+                const ledger = Rollout.Entries(await channel.Ledger(Rollout.LedgerLimit))
+                assert.ok(ledger.some(e => e[Rollout.VersionKey] === version && e[Rollout.ActionKey] === Rollout.AdoptedAction && typeof e[Rollout.AtKey] === 'string'), 'the adoption is on the ledger')
             }
             finally
             {
-                await stub.Stop()
+                await operator.Call(Rollout.MethodDelete, Rollout.GatingPath(tenantId) + '/' + encodeURIComponent(version))
             }
-        }
-    })
+        })
 
-    it('refuses a ledger call for a different hive than the bound one', async () =>
-    {
-        const stub = new StubChannel(Names.Status200, Names.LedgerPayload)
-        const base = await stub.Start()
-        try
+    it('refuses to adopt a version that is not gated (403) and records no new target',
+        { skip: Rollout.Target.SkipUnless(Rollout.ChannelVars) },
+        async () =>
         {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            await assert.rejects(() => c.LedgerFor(Names.OtherHive, Names.LedgerLimit))
-            assert.equal(stub.Seen.length, 0)
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
+            const channel = Rollout.Channel()
+            const before = (await channel.Status()).Json as Record<string, unknown>
+            const refused = await channel.Adopt(Rollout.NeverGatedVersion)
+            assert.equal(refused.Status, Rollout.StatusForbidden)
+            const after = (await channel.Status()).Json as Record<string, unknown>
+            assert.equal(after[Rollout.TargetVersionKey], before[Rollout.TargetVersionKey])
+        })
 
-    it('reprojects each element, dropping any extra server fields such as tenantId', async () =>
-    {
-        const stub = new StubChannel(Names.Status200, Names.LedgerLeakyPayload)
-        const base = await stub.Start()
-        try
+    it('rejects a wrong bearer token (401)',
+        { skip: Rollout.Target.SkipUnless(Rollout.ChannelVars) },
+        async () =>
         {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            const result = await c.LedgerFor(Names.PlainHive, Names.LedgerLimit)
-            assert.equal(result.length, 1)
-            assert.ok(result.every(r => !(Names.TenantKey in r) && !(Names.IdKey in r)))
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
+            const reply = await Rollout.Channel().WithToken(Rollout.WrongToken).Status()
+            assert.equal(reply.Status, Rollout.StatusUnauthorized)
+        })
 
-    it('clamps a NaN limit to a non-negative integer in the URL', async () =>
-    {
-        const stub = new StubChannel(Names.Status200, Names.LedgerPayload)
-        const base = await stub.Start()
-        try
+    it('publishes a new version to the release channel before gating it',
+        { skip: Rollout.SkipPublish },
+        () =>
         {
-            const c = new HttpRolloutClient(base, Names.Secret, Names.PlainHive)
-            await c.LedgerFor(Names.PlainHive, Number.NaN)
-            assert.equal(stub.Seen[0]!.url, Names.LedgerClampPath)
-        }
-        finally
-        {
-            await stub.Stop()
-        }
-    })
+        })
 })

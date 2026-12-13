@@ -1,85 +1,63 @@
-import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFileSync, rmSync } from 'node:fs'
-import { mkdtemp } from 'node:fs/promises'
-import type { IncomingMessage } from 'node:http'
+import { describe, it } from 'node:test'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import type { AddressInfo } from 'node:net'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { OidcRelyingParty } from '@pragmatic-tech-ai/pragmatic-app-host'
-import { InMemoryOidcFlowStateStore } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
-import { PgSession, type SqlSecretStore } from '@pragmatic-tech-ai/pragmatic-realm-adapters'
-import { SqlTestSessions } from '@pragmatic-tech-ai/pragmatic-realm-adapters/testing'
-import { RealmIssuer } from '@pragmatic-tech-ai/pragmatic-identity'
-import { TenantIdpTestHost } from '../../../../repos/pragmatic-tenant-idp/src/tests/tenant-idp-test-host.js'
-import { IdpAdminClient, type IdpAdminClientOptions, type IdpAdminClientRegistration, type IIdpService, type EnvironmentRecord, TenantAdminClientRegistry, TenantOidcClientKind, TenantOidcClients, UnknownTenantHostError, type ITenantCallbacks, type TenantOidcClientSecrets, TenantSessionClaims } from '@pragmatic-tech-ai/pragmatic-tenant-plane'
-import type { IdpConnection } from '../../../../repos/pragmatic-platform-admin/src/idp-service.js'
-import { PlatformDirectory, type IEnvironmentLookup } from '../../../../repos/pragmatic-platform-admin/src/platform-directory.js'
-import { ClientRegistry } from '../../../../repos/pragmatic-platform-admin/src/client-registry.js'
-import { TenantRegistry } from '../../../../repos/pragmatic-platform-admin/src/tenant-registry.js'
-import { HiveRegistry } from '../../../../repos/pragmatic-platform-admin/src/hive-registry.js'
-import { TenantAdminDatabase, TenantAdminRegistry } from '../../../../repos/pragmatic-tenant-admin/src/tenant-admin-database.js'
+import { ConsoleTarget, ConsoleTargetEnv } from '../console-target.js'
 
-/** A raw user-agent exchange result; redirects are read, never followed. */
-class BrowserResponse
+/** A raw HTTP exchange result; redirects are read, never followed. */
+class RawResponse
 {
-    public constructor(
-        public readonly Status: number,
-        public readonly Location: string | undefined,
-        public readonly Body: string)
+    public constructor(public readonly Status: number, public readonly Location: string | undefined, public readonly Body: string)
     {
     }
 }
 
-/** Plays the browser: raw https GET/POST trusting the IdP dev CA, redirects captured not followed. */
-class Browser
+/** Plays the browser/desktop app against the tenant console's sign-in surface: raw requests, an optional Host override. */
+class RawClient
 {
-    private static readonly JsonContentType = 'application/json'
-    private static readonly PasswordMethod = 'password'
-    private static readonly StatusOk = 200
+    private static readonly HostHeader = 'Host'
     private static readonly ContentTypeHeader = 'Content-Type'
     private static readonly ContentLengthHeader = 'Content-Length'
-    private static readonly GetMethod = 'GET'
-    private static readonly PostMethod = 'POST'
+    private static readonly JsonType = 'application/json'
+    private static readonly HttpsScheme = 'https:'
+    private static readonly Utf8 = 'utf8'
 
-    public constructor(private readonly ca: Buffer)
+    public constructor(private readonly baseUrl: string)
     {
     }
 
-    public Get(url: string): Promise<BrowserResponse>
+    public Get(path: string, host?: string): Promise<RawResponse>
     {
-        return this.send(Browser.GetMethod, url, undefined)
+        return this.Send('GET', path, undefined, host)
     }
 
-    /** What the login page does: posts the credentials with the authorize request to the realm's login API; the
-     *  answer's `redirect` is where the browser goes next. */
-    public async Login(authorizeUrl: string, email: string, password: string): Promise<BrowserResponse>
+    public Post(path: string, body: unknown): Promise<RawResponse>
     {
-        const url = new URL(authorizeUrl)
-        const issuer = url.origin + url.pathname.slice(0, -RealmIssuer.AuthorizePath.length)
-        const body = JSON.stringify({ request: url.search.slice(1), method: Browser.PasswordMethod, email, password })
-        const reply = await this.send(Browser.PostMethod, issuer + RealmIssuer.LoginPath, body)
-        const redirect = reply.Status === Browser.StatusOk ? (JSON.parse(reply.Body) as { redirect: string }).redirect : undefined
-        return new BrowserResponse(reply.Status, redirect, reply.Body)
+        return this.Send('POST', path, JSON.stringify(body), undefined)
     }
 
-    private send(method: string, url: string, body: string | undefined): Promise<BrowserResponse>
+    private Send(method: string, path: string, body: string | undefined, host: string | undefined): Promise<RawResponse>
     {
+        const url = new URL(path, this.baseUrl)
         const headers: Record<string, string> = {}
+        if (host !== undefined)
+        {
+            headers[RawClient.HostHeader] = host
+        }
         if (body !== undefined)
         {
-            headers[Browser.ContentTypeHeader] = Browser.JsonContentType
-            headers[Browser.ContentLengthHeader] = String(Buffer.byteLength(body))
+            headers[RawClient.ContentTypeHeader] = RawClient.JsonType
+            headers[RawClient.ContentLengthHeader] = String(Buffer.byteLength(body))
         }
-        return new Promise<BrowserResponse>((resolve, reject) =>
+        const send = url.protocol === RawClient.HttpsScheme ? httpsRequest : httpRequest
+        return new Promise<RawResponse>((resolve, reject) =>
         {
-            const req = httpsRequest(url, { ca: this.ca, method, headers }, (res: IncomingMessage) =>
+            const req = send(url, { method, headers }, (res: IncomingMessage) =>
             {
                 const chunks: Buffer[] = []
                 res.on('data', (c: Buffer) => chunks.push(c))
-                res.on('end', () => resolve(new BrowserResponse(res.statusCode ?? 0, res.headers.location, Buffer.concat(chunks).toString('utf8'))))
+                res.on('end', () => resolve(new RawResponse(res.statusCode ?? 0, res.headers.location, Buffer.concat(chunks).toString(RawClient.Utf8))))
                 res.on('error', reject)
             })
             req.on('error', reject)
@@ -92,356 +70,131 @@ class Browser
     }
 }
 
-/** An IIdpService stub that returns one already-running in-process IdP connection. */
-class StubIdp implements IIdpService
+/** Black-box assertions on the tenant console's OIDC sign-in surface (begin redirect, desktop begin); the tenant-OIDC-client service is observed only through them. */
+class Oidc
 {
-    public constructor(private readonly conn: IdpConnection)
+    public static readonly Target = new ConsoleTarget()
+    public static readonly Env = ConsoleTargetEnv
+    public static readonly BeginPath = '/tenant-auth/oidc/begin'
+    public static readonly CallbackPath = '/tenant-auth/oidc/callback'
+    public static readonly DesktopBeginPath = '/desktop/sign-in/begin'
+    public static readonly RealmsSegment = '/realms/'
+    public static readonly AuthorizeSegment = '/authorize'
+    public static readonly ClientIdParam = 'client_id'
+    public static readonly RedirectUriParam = 'redirect_uri'
+    public static readonly CodeChallengeParam = 'code_challenge'
+    public static readonly ClientSecretParam = 'client_secret'
+    public static readonly AuthorizeUrlKey = 'authorizeUrl'
+    public static readonly TenantIdKey = 'tenantId'
+    public static readonly RedirectUriKey = 'redirectUri'
+    public static readonly BindingChallengeKey = 'bindingChallenge'
+    public static readonly DesktopCallback = 'http://127.0.0.1:51234/pragmatic-desktop/callback'
+    public static readonly UnknownHost = 'unknown-tenant.invalid'
+    public static readonly StatusFound = 302
+    public static readonly StatusOk = 200
+    public static readonly ChallengeBytes = 32
+    public static readonly ConcurrentBegins = 2
+    public static readonly BeginVars: readonly string[] = [ConsoleTargetEnv.TenantUrl, ConsoleTargetEnv.TenantId]
+    public static readonly SkipFullSignIn = 'HANDED TO TASK 10 client-runtime suite (b): a full sign-in (Begin, the real login page, Complete) yields the seeded owner with the tenant claim; the user-visible outcome is owner signed in and tenant shown (ledger tenant-oidc-clients.test.ts:302-318).'
+    public static readonly SkipStoreContents = 'needs a durable secret-store inspection endpoint (the console exposes no route reading SqlSecretStore / TenantAdminClients contents): the minted console and desktop client secrets, their registry rows, and the stored-vs-returned secret equality (ledger tenant-oidc-clients.test.ts:290, 428-429).'
+    public static readonly SkipRotation = 'needs a rotation-state inspection endpoint plus a controllable clock (no route exposes rotatedAt, and the 168h TTL cannot be advanced from outside): rotation-after-TTL, reuse-within-TTL, one registration per process (ledger tenant-oidc-clients.test.ts:345, 351).'
+    public static readonly SkipStateInjection = 'needs a durable-registry seed/inspection endpoint (state injection: a record with a missing stored secret, a corrupt rotatedAt, via Registry.Put) (ledger tenant-oidc-clients.test.ts:375, 391-393).'
+    public static readonly SkipFailedRegistration = 'needs an IdP-registration fault-injection hook and a secret-store inspection endpoint to compare the error text with the stored secret (ledger tenant-oidc-clients.test.ts:443).'
+    public static readonly SkipOneRegistration = 'needs an IdP admin client-list route (the tenant IdP admin API under /_admin/realms/<realm> has POST/DELETE for clients but no GET list) to count registrations for "exactly one registration" under concurrency (ledger tenant-oidc-clients.test.ts:402-415).'
+    public static readonly SkipInProcess = 'TenantOidcClients / TenantAdminClientRegistry / SqlSecretStore in-process units (fake IdP, pg-mem stores, recording admin clients, injected clock) are not black-box e2e: retired to the console repo unit suites (see retired-to-console-repo.md, tenant-oidc-clients.test.ts rows).'
+
+    public static Console(): RawClient
     {
+        return new RawClient(Oidc.Target.Value(Oidc.Env.TenantUrl))
     }
 
-    public async ConnectForTenant(_tenantId: string): Promise<IdpConnection | undefined>
+    public static AuthorizeUrlOf(response: RawResponse): URL
     {
-        return undefined
+        assert.equal(response.Status, Oidc.StatusFound, 'begin redirects to the IdP')
+        return new URL(response.Location as string)
     }
 
-    public async TeardownForTenant(_tenantId: string): Promise<void>
+    public static Challenge(): string
     {
-    }
-
-    public async EnsureForTenant(): Promise<IdpConnection>
-    {
-        return this.conn
+        return randomBytes(Oidc.ChallengeBytes).toString('base64url')
     }
 }
 
-class EmptyEnvironments implements IEnvironmentLookup
+describe('tenant OIDC clients via the console sign-in surface (black-box)', () =>
 {
-    public List(): readonly EnvironmentRecord[]
+    it('begin redirects to the tenant realm authorize endpoint with the console client, the console callback and a PKCE challenge', { skip: Oidc.Target.SkipUnless(Oidc.BeginVars) }, async () =>
     {
-        return []
-    }
-}
-
-/** Stands up a real in-process IdpHost (bound to a known free port so discovery issuers carry that port),
- *  pre-creates the tenant realm and one login-able account, and hands the body a connection + a CA browser. */
-class IdpFixture
-{
-    public static readonly TenantId = 'acme'
-    public static readonly AdminToken = TenantIdpTestHost.AdminToken
-    public static readonly OwnerEmail = 'owner@acme.test'
-    public static readonly OwnerPrincipalId = 'user-owner-0001'
-    public static readonly OwnerPassword = 'correct-horse-battery-staple'
-    public static readonly OwnerDisplayName = 'Acme Owner'
-    public static readonly CallbackUrl = 'https://admin.acme.test/tenant-auth/oidc/callback'
-    public static readonly OverrideCallbackUrl = 'https://acme.admin.example.com/tenant-auth/oidc/callback'
-    public static readonly SecondTenantId = 'beta'
-    public static readonly SecondTenantName = 'Beta'
-    public static readonly SecondCallbackUrl = 'https://beta.admin.example.com/tenant-auth/oidc/callback'
-    private static readonly Host = '127.0.0.1'
-
-    /** Builds the confidential-admin IdpAdminClient the relying-party asks for, over the tenant's own CA. */
-    public static AdminClientFor(conn: IdpConnection): IdpAdminClient
-    {
-        return new IdpAdminClient({ baseUrl: conn.baseUrl, adminToken: conn.adminToken, ca: conn.ca })
-    }
-
-    /** An empty, loaded PlatformDirectory (the relying-party only reads display names from it). */
-    public static async Directory(): Promise<PlatformDirectory>
-    {
-        const dir = await mkdtemp(join(tmpdir(), 'tenant-oidc-dir-'))
-        const directory = new PlatformDirectory(
-            new ClientRegistry(join(dir, 'clients.json')),
-            new TenantRegistry(join(dir, 'tenants.json')),
-            new HiveRegistry(join(dir, 'hives.json')),
-            new EmptyEnvironments())
-        await directory.Load()
-        return directory
-    }
-
-    public static async With(body: (conn: IdpConnection, browser: Browser) => Promise<void>): Promise<void>
-    {
-        const host = await TenantIdpTestHost.Start()
-        try
-        {
-            const ca = Buffer.from(host.Ca)
-            const conn: IdpConnection = { baseUrl: host.BaseUrl, browserBaseUrl: host.BaseUrl, ca, adminToken: IdpFixture.AdminToken, adminTokenRef: 'admin-token', caDir: '/data/idp/tls' }
-            const client = new IdpAdminClient({ baseUrl: host.BaseUrl, adminToken: IdpFixture.AdminToken, ca })
-            await client.EnsureRealm(IdpFixture.TenantId, 'Acme')
-            await client.SeedAccount(IdpFixture.TenantId, { email: IdpFixture.OwnerEmail, principalId: IdpFixture.OwnerPrincipalId, displayName: IdpFixture.OwnerDisplayName, password: IdpFixture.OwnerPassword })
-            await body(conn, new Browser(ca))
-        }
-        finally
-        {
-            await host.Close()
-        }
-    }
-}
-
-/** A real IdpAdminClient that records every registration before delegating upstream. */
-class RecordingAdminClient extends IdpAdminClient
-{
-    public constructor(options: IdpAdminClientOptions, private readonly sink: IdpAdminClientRegistration[])
-    {
-        super(options)
-    }
-
-    public override async RegisterClient(tenantId: string, client: IdpAdminClientRegistration): Promise<void>
-    {
-        this.sink.push(client)
-        await super.RegisterClient(tenantId, client)
-    }
-}
-
-/** A RegisterClient that always rejects, to prove no secret leaks when IdP registration fails. */
-class ThrowingAdminClient extends IdpAdminClient
-{
-    private static readonly FailureMessage = 'idp register rejected'
-
-    public override RegisterClient(): Promise<void>
-    {
-        return Promise.reject(new Error(ThrowingAdminClient.FailureMessage))
-    }
-}
-
-/** An injectable, movable clock. */
-class Clock
-{
-    public constructor(private current: number)
-    {
-    }
-
-    public readonly Now = (): number => this.current
-
-    public Advance(ms: number): void
-    {
-        this.current += ms
-    }
-}
-
-/** The provider's durable parts over pg-mem (the production stores: SqlSecretStore + a SQL record map). */
-class Durable
-{
-    public static readonly Start = Date.parse('2026-01-01T00:00:00.000Z')
-    public static readonly TtlMs = 168 * 60 * 60 * 1000
-    public static readonly ConsoleRef = 'tenant-admin-oidc/acme'
-    public static readonly DesktopRef = 'tenant-desktop-oidc/acme'
-
-    private constructor(public readonly Store: SqlSecretStore, public readonly Registry: TenantAdminClientRegistry, public readonly Clock: Clock)
-    {
-    }
-
-    public static async Create(): Promise<Durable>
-    {
-        const session = new PgSession(SqlTestSessions.MemPool())
-        const database = TenantAdminDatabase.Over(session)
-        const registry = new TenantAdminClientRegistry(await database.Map(TenantAdminRegistry.TenantAdminClients))
-        await registry.Load()
-        return new Durable(await database.Secrets(randomBytes(32)), registry, new Clock(Durable.Start))
-    }
-
-    public Secrets(): TenantOidcClientSecrets
-    {
-        return { Store: this.Store, Registry: this.Registry, TtlMs: Durable.TtlMs, Now: this.Clock.Now }
-    }
-}
-
-/** The hosts of the console's tenant: acme on admin.acme.test, with the console callback on that host. */
-class Hosts implements ITenantCallbacks
-{
-    public static readonly AcmeHost = 'acme.admin.example.com'
-
-    public TenantFor(hostHeader: string | undefined): string | undefined
-    {
-        return hostHeader === Hosts.AcmeHost ? IdpFixture.TenantId : undefined
-    }
-
-    public CallbackFor(_hostHeader: string): string
-    {
-        return IdpFixture.OverrideCallbackUrl
-    }
-}
-
-class Factories
-{
-    public static Recording(sink: IdpAdminClientRegistration[]): (conn: IdpConnection) => IdpAdminClient
-    {
-        return conn => new RecordingAdminClient({ baseUrl: conn.baseUrl, adminToken: conn.adminToken, ca: conn.ca }, sink)
-    }
-
-    public static Throwing(): (conn: IdpConnection) => IdpAdminClient
-    {
-        return conn => new ThrowingAdminClient({ baseUrl: conn.baseUrl, adminToken: conn.adminToken, ca: conn.ca })
-    }
-}
-
-describe('TenantOidcClients over the real tenant IdP', () =>
-{
-    it('the console client: the browser-facing issuer, the console client id, the callback, a confidential secret, the tenant as a fixed claim', async () =>
-    {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), IdpFixture.AdminClientFor, new Hosts(), durable.Secrets())
-            const client = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.equal(client.Issuer, conn.browserBaseUrl + '/realms/' + IdpFixture.TenantId)
-            assert.equal(client.DiscoveryUrl, conn.baseUrl + '/realms/' + IdpFixture.TenantId + '/.well-known/openid-configuration')
-            assert.equal(client.ClientId, TenantOidcClients.ConsoleClientId)
-            assert.equal(client.RedirectUri, IdpFixture.CallbackUrl)
-            assert.equal(client.ClientSecret, await durable.Store.Get(Durable.ConsoleRef))
-            assert.equal(client.Application, TenantOidcClients.Application)
-            assert.deepEqual(client.FixedClaims?.ToJson(), { [TenantSessionClaims.TenantClaim]: [IdpFixture.TenantId] })
-        })
+        const url = Oidc.AuthorizeUrlOf(await Oidc.Console().Get(Oidc.BeginPath))
+        assert.ok(url.pathname.includes(Oidc.RealmsSegment + Oidc.Target.Value(Oidc.Env.TenantId)), 'the issuer is the tenant realm')
+        assert.ok(url.pathname.endsWith(Oidc.AuthorizeSegment))
+        assert.ok((url.searchParams.get(Oidc.ClientIdParam) ?? '').length > 0)
+        assert.equal(url.searchParams.get(Oidc.RedirectUriParam), new URL(Oidc.CallbackPath, Oidc.Target.Value(Oidc.Env.TenantUrl)).toString())
+        assert.ok((url.searchParams.get(Oidc.CodeChallengeParam) ?? '').length > 0)
+        assert.equal(url.searchParams.get(Oidc.ClientSecretParam), null, 'the client secret never rides the browser URL')
     })
 
-    it('a full sign-in: Begin at the IdP, the real login page, Complete to the seeded owner with the tenant claim', async () =>
+    it('the request host selects the tenant: an unknown host gets no authorize redirect', { skip: Oidc.Target.SkipUnless(Oidc.BeginVars) }, async () =>
     {
-        await IdpFixture.With(async (conn, browser) =>
-        {
-            const durable = await Durable.Create()
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), IdpFixture.AdminClientFor, new Hosts(), durable.Secrets())
-            const rp = new OidcRelyingParty(new InMemoryOidcFlowStateStore())
-            const client = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            const begin = await rp.Begin(client)
-            const url = new URL(begin.Url)
-            assert.equal(url.origin, new URL(conn.baseUrl).origin)
-            assert.equal(url.searchParams.get('client_id'), TenantOidcClients.ConsoleClientId)
-            assert.equal(url.searchParams.get('redirect_uri'), IdpFixture.CallbackUrl)
-            assert.ok((url.searchParams.get('code_challenge') ?? '').length > 0)
-            const redirect = await browser.Login(begin.Url, IdpFixture.OwnerEmail, IdpFixture.OwnerPassword)
-            assert.equal(redirect.Status, 200)
-            const target = new URL(redirect.Location as string)
-            assert.equal(target.origin + target.pathname, IdpFixture.CallbackUrl)
-            const who = await rp.Complete(await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl), target.searchParams.get('code') as string, begin.State)
-            assert.equal(who.Subject, IdpFixture.OwnerPrincipalId)
-            assert.equal(who.Claims.First(TenantSessionClaims.EmailClaim), IdpFixture.OwnerEmail)
-            assert.equal(who.Claims.First(TenantSessionClaims.TenantClaim), IdpFixture.TenantId)
-        })
+        const refused = await Oidc.Console().Get(Oidc.BeginPath, Oidc.UnknownHost)
+        const toIdp = refused.Status === Oidc.StatusFound && (refused.Location ?? '').includes(Oidc.AuthorizeSegment)
+        assert.ok(!toIdp, 'an unknown tenant host is never sent to an IdP authorize endpoint')
     })
 
-    it('ClientFor resolves the tenant and its callback from the request host; an unknown host is refused', async () =>
+    it('concurrent first begins both succeed with one console client id', { skip: Oidc.Target.SkipUnless(Oidc.BeginVars) }, async () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), IdpFixture.AdminClientFor, new Hosts(), durable.Secrets())
-            const client = await clients.ClientFor({ headers: { host: Hosts.AcmeHost } } as unknown as IncomingMessage)
-            assert.equal(client.RedirectUri, IdpFixture.OverrideCallbackUrl)
-            assert.equal(client.FixedClaims?.First(TenantSessionClaims.TenantClaim), IdpFixture.TenantId)
-            await assert.rejects(clients.ClientFor({ headers: { host: 'other.example.com' } } as unknown as IncomingMessage), UnknownTenantHostError)
-        })
+        const begins = await Promise.all(Array.from({ length: Oidc.ConcurrentBegins }, () => Oidc.Console().Get(Oidc.BeginPath)))
+        const ids = new Set(begins.map(b => Oidc.AuthorizeUrlOf(b).searchParams.get(Oidc.ClientIdParam)))
+        assert.equal(ids.size, 1)
     })
 
-    it('within the TTL the stored secret is reused and registered once per process; after it the secret rotates and is registered again', async () =>
+    it('the desktop begin answers an authorize URL with its own client id and the port-ful loopback callback', { skip: Oidc.Target.SkipUnless(Oidc.BeginVars) }, async () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const registrations: IdpAdminClientRegistration[] = []
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-            const first = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            const again = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.equal(again.ClientSecret, first.ClientSecret)
-            assert.equal(registrations.length, 1)
-            const rotatedAt = durable.Registry.Get(IdpFixture.TenantId)?.rotatedAt
-            durable.Clock.Advance(Durable.TtlMs + 1)
-            const rotated = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.notEqual(rotated.ClientSecret, first.ClientSecret)
-            assert.equal(registrations.length, 2)
-            assert.equal(registrations[1]?.secret, rotated.ClientSecret)
-            assert.notEqual(durable.Registry.Get(IdpFixture.TenantId)?.rotatedAt, rotatedAt)
+        const console = Oidc.AuthorizeUrlOf(await Oidc.Console().Get(Oidc.BeginPath))
+        const desktop = await Oidc.Console().Post(Oidc.DesktopBeginPath, {
+            [Oidc.TenantIdKey]: Oidc.Target.Value(Oidc.Env.TenantId),
+            [Oidc.RedirectUriKey]: Oidc.DesktopCallback,
+            [Oidc.BindingChallengeKey]: Oidc.Challenge(),
         })
+        assert.equal(desktop.Status, Oidc.StatusOk)
+        const url = new URL((JSON.parse(desktop.Body) as Record<string, string>)[Oidc.AuthorizeUrlKey] as string)
+        assert.equal(url.searchParams.get(Oidc.RedirectUriParam), Oidc.DesktopCallback)
+        assert.notEqual(url.searchParams.get(Oidc.ClientIdParam), console.searchParams.get(Oidc.ClientIdParam))
+        assert.equal(url.searchParams.get(Oidc.ClientSecretParam), null)
+        assert.ok(!desktop.Body.includes(Oidc.ClientSecretParam), 'no secret in the desktop begin answer')
     })
 
-    it('a fresh process over the same stores reuses the secret and registers it once more', async () =>
+    it.skip('a full sign-in lands the seeded owner with the tenant claim [handed to Task 10 client-runtime suite]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const registrations: IdpAdminClientRegistration[] = []
-            const before = await new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-                .For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            const after = await new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-                .For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.equal(after.ClientSecret, before.ClientSecret)
-            assert.equal(registrations.length, 2)
-        })
+        assert.fail(Oidc.SkipFullSignIn)
     })
 
-    it('a record whose stored secret is missing (an imported console) mints and registers a fresh one', async () =>
+    it.skip('exactly one registration is made under concurrent first calls [needs IdP client-list route]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            await durable.Registry.Put({ id: IdpFixture.TenantId, tenantId: IdpFixture.TenantId, clientId: TenantOidcClients.ConsoleClientId, secretRef: Durable.ConsoleRef, rotatedAt: new Date(Durable.Start).toISOString() })
-            const registrations: IdpAdminClientRegistration[] = []
-            const client = await new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-                .For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.ok((client.ClientSecret ?? '').length > 0)
-            assert.equal(registrations[0]?.secret, client.ClientSecret)
-        })
+        assert.fail(Oidc.SkipOneRegistration)
     })
 
-    it('a corrupt rotatedAt counts as aged (rotates rather than freezing the secret)', async () =>
+    it.skip('the returned and desktop client secrets equal the durable store values [needs secret-store inspection endpoint]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), IdpFixture.AdminClientFor, new Hosts(), durable.Secrets())
-            const first = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            const record = durable.Registry.Get(IdpFixture.TenantId)
-            await durable.Registry.Put({ ...record!, rotatedAt: 'not a time' })
-            const second = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.notEqual(second.ClientSecret, first.ClientSecret)
-        })
+        assert.fail(Oidc.SkipStoreContents)
     })
 
-    it('two concurrent first calls for one client mint and register exactly one secret', async () =>
+    it.skip('the secret is reused within the TTL and rotates after it [needs rotation-state endpoint and clock control]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const registrations: IdpAdminClientRegistration[] = []
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-            const [a, b] = await Promise.all([
-                clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl),
-                clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl),
-            ])
-            assert.equal(a.ClientSecret, b.ClientSecret)
-            assert.equal(new Set(registrations.map(r => r.secret)).size, 1)
-        })
+        assert.fail(Oidc.SkipRotation)
     })
 
-    it('the desktop client has its own id, secret and row, registers the portless loopback redirect and carries the port-ful callback', async () =>
+    it.skip('a record with a missing secret or a corrupt rotatedAt mints/rotates [needs durable-registry seed endpoint]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const registrations: IdpAdminClientRegistration[] = []
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Recording(registrations), new Hosts(), durable.Secrets())
-            const callback = 'http://127.0.0.1:51234/pragmatic-desktop/callback'
-            const desktop = await clients.For(TenantOidcClientKind.Desktop, IdpFixture.TenantId, callback)
-            const console = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl)
-            assert.equal(desktop.RedirectUri, callback)
-            assert.notEqual(desktop.ClientId, console.ClientId)
-            assert.notEqual(desktop.ClientSecret, console.ClientSecret)
-            assert.deepEqual(registrations[0]?.redirectUris, [TenantOidcClients.DesktopRegisteredRedirect])
-            assert.equal(await durable.Store.Get(Durable.DesktopRef), desktop.ClientSecret)
-            assert.ok(durable.Registry.Get(Durable.DesktopRef) !== undefined)
-            const begin = await new OidcRelyingParty(new InMemoryOidcFlowStateStore()).Begin(desktop)
-            assert.equal(new URL(begin.Url).searchParams.get('redirect_uri'), callback)
-        })
+        assert.fail(Oidc.SkipStateInjection)
     })
 
-    it('a failed registration at the IdP rejects without the secret in the error', async () =>
+    it.skip('a failed IdP registration rejects without the stored secret in the error [needs fault-injection and secret-store inspection]', () =>
     {
-        await IdpFixture.With(async conn =>
-        {
-            const durable = await Durable.Create()
-            const clients = new TenantOidcClients(new StubIdp(conn), await IdpFixture.Directory(), Factories.Throwing(), new Hosts(), durable.Secrets())
-            const failure = await clients.For(TenantOidcClientKind.Console, IdpFixture.TenantId, IdpFixture.CallbackUrl).then(() => undefined, (err: unknown) => err as Error)
-            assert.ok(failure instanceof Error)
-            const secret = await durable.Store.Get(Durable.ConsoleRef)
-            assert.ok(secret !== null && !failure.message.includes(secret))
-        })
+        assert.fail(Oidc.SkipFailedRegistration)
+    })
+
+    it.skip('TenantOidcClients in-process semantics (stores, registry, fresh-process reuse, recording admin client) [belong in the console repo unit suites]', () =>
+    {
+        assert.fail(Oidc.SkipInProcess)
     })
 })

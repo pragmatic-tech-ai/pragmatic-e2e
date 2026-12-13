@@ -2,18 +2,13 @@ import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
-import { randomBytes, X509Certificate } from 'node:crypto'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DevCa } from '@pragmatic-tech-ai/pragmatic-identity-source-oidc'
-import { IdpContainerEnv } from '../../../repos/pragmatic-platform-admin/src/idp-container-env.js'
-import { SealedSecretStore } from '../../../repos/pragmatic-platform-admin/src/sealed-secret-store.js'
-import { DevCertificateAuthority } from '../../../repos/pragmatic-platform-admin/src/dev-certificate-authority.js'
+import { X509Certificate } from 'node:crypto'
+import { dirname, join } from 'node:path'
 
 class TrustScriptFixture
 {
-    public static readonly Prefix = 'devca-trust-'
     public static readonly Domain = 'localtest.me'
+    public static readonly IdpHost = 'host.docker.internal'
     public static readonly Shell = 'powershell.exe'
     public static readonly ScriptRelative = ['..', 'dev-ca-trust.ps1']
     public static readonly ShellArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File']
@@ -31,9 +26,16 @@ class TrustScriptFixture
     public static readonly StoreItemQuery = "Test-Path -LiteralPath ('Cert:\\CurrentUser\\Root\\' + $args[0])"
     public static readonly FirstStoreThumbprintQuery = "(Get-ChildItem Cert:\\CurrentUser\\Root | Select-Object -First 1).Thumbprint"
     public static readonly PlainExts = ['basicConstraints=critical,CA:FALSE']
+    public static readonly ConstrainedCaBase = ['basicConstraints=critical,CA:TRUE', 'keyUsage=critical,keyCertSign,cRLSign']
+    public static readonly PermittedDns = 'nameConstraints=critical,permitted;DNS:'
     public static readonly UnconstrainedCaExts = ['basicConstraints=critical,CA:TRUE']
     public static readonly ZeroThumbprint = '0000000000000000000000000000000000000000'
     public static readonly NotFoundExit = 1
+
+    public static ConstrainedCaExts(domain: string): string[]
+    {
+        return [...TrustScriptFixture.ConstrainedCaBase, TrustScriptFixture.PermittedDns + domain]
+    }
 
     public static Script(): string
     {
@@ -87,20 +89,13 @@ class TrustScriptFixture
         }
     }
 
-    public static async With(body: (caFile: string, pem: Buffer, dir: string) => Promise<void>): Promise<void>
+    /** A throwaway name-constrained development CA for `domain` (the shape the script accepts), written with openssl. */
+    public static async With(body: (caFile: string, pem: Buffer, dir: string) => Promise<void>, domain: string = TrustScriptFixture.Domain): Promise<void>
     {
-        const dir = await mkdtemp(join(tmpdir(), TrustScriptFixture.Prefix))
-        try
+        await TrustScriptFixture.WithOpenssl(TrustScriptFixture.ConstrainedCaExts(domain), async (certFile) =>
         {
-            const store = await SealedSecretStore.Open(join(dir, SealedSecretStore.FileName), randomBytes(32))
-            const ca = new DevCertificateAuthority(join(dir, DevCertificateAuthority.DirName), store)
-            const pem = await ca.EnsureCa(TrustScriptFixture.Domain)
-            await body(ca.CaFileOf(TrustScriptFixture.Domain), pem, dir)
-        }
-        finally
-        {
-            await rm(dir, { recursive: true, force: true })
-        }
+            await body(certFile, await readFile(certFile), dirname(certFile))
+        })
     }
 }
 
@@ -160,21 +155,15 @@ describe('dev-ca-trust.ps1', { skip: process.platform !== 'win32' }, () =>
 
     test('-Install -WhatIf accepts the local platform IdP CA and leaves the store untouched', async () =>
     {
-        const dir = await mkdtemp(join(tmpdir(), TrustScriptFixture.Prefix))
-        try
+        await TrustScriptFixture.With(async (caFile, pem) =>
         {
-            const caFile = DevCa.EnsureAt(dir, IdpContainerEnv.ContainerHost).caFile
-            const thumb = new X509Certificate(await readFile(caFile)).fingerprint.replace(TrustScriptFixture.ColonPattern, '')
+            const thumb = new X509Certificate(pem).fingerprint.replace(TrustScriptFixture.ColonPattern, '')
             const before = TrustScriptFixture.InStore(thumb)
             const r = TrustScriptFixture.Run(TrustScriptFixture.CaFileFlag, caFile, TrustScriptFixture.InstallFlag, TrustScriptFixture.WhatIfFlag)
             assert.equal(r.status, 0, r.stderr)
             assert.equal(r.stdout.includes(`would install: ${thumb}`), true)
             assert.equal(TrustScriptFixture.InStore(thumb), before)
-        }
-        finally
-        {
-            await rm(dir, { recursive: true, force: true })
-        }
+        }, TrustScriptFixture.IdpHost)
     })
 
     test('-Install refuses a plain non-CA certificate', async () =>

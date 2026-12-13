@@ -50,7 +50,7 @@ export class Sp1AppBuilder
     private static readonly BuildFailed = 'remote build failed: '
 
     private static readonly ProjectManifestText = JSON.stringify({
-        type: 'architecture',
+        type: 'application',
         name: 'tasks-app',
         version: 1,
         id: 'tasks-app',
