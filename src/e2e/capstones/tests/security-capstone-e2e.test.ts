@@ -19,7 +19,7 @@ import { DeployClient } from '../../../runtime/server/deploy-client.js'
 import { StackLoopGraphs } from '../../../runtime/server/loop-environments.js'
 import { SyncedGroupClient } from '../../../runtime/server/synced-group-client.js'
 import { UpgradeClient } from '../../../runtime/server/upgrade-client.js'
-import { EnvStatus, EnvType, Template } from '../../../runtime/wire/wire-types.js'
+import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
 import { SecurityCapstonePlan } from '../security-capstone-plan.js'
 import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
 
@@ -66,8 +66,11 @@ class SecurityCapstone
     private static readonly ConnectorAfter = 'connector must report configured after Set'
     private static readonly OverrideLost = 'role overrides did not survive the upgrade'
     private static readonly UpgradeReadLost = 'reader lost read access after the upgrade'
-    private static readonly PromoteEmpty = 'promote into the runtime environment reported a different target'
-    private static readonly DevNotRunning = 'dev environment was not running'
+    private static readonly PromoteWrongTarget = 'promote into the runtime environment reported a different target'
+    private static readonly DevNeverReady = 'dev environment did not accept a graph within the readiness window'
+    private static readonly ReadyTimeoutMs = 120_000
+    private static readonly ReadyIntervalMs = 3_000
+    private static readonly NoConceptOverride = 'the security model carries no role override for the deployed concept before the upgrade'
 
     public static async Run(): Promise<void>
     {
@@ -144,21 +147,21 @@ class SecurityCapstone
                 // 6. Role overrides survive a second-version deploy, and team access still holds.
                 const before = (await environments.AdminGetSecurityModel(env))?.roleOverrides ?? []
                 const outcome = await new UpgradeClient(deploy, environments).Upgrade(env, params, C.UpgradedVersion)
-                assert.ok(before.length > 0 && before.every(o => outcome.RoleOverrides.some(a => a.role === o.role && a.concept === o.concept && a.action === o.action && a.level === o.level)), C.OverrideLost)
+                assert.ok(before.some(o => o.concept === Sp1AppBuilder.Concept), C.NoConceptOverride)
+                assert.ok(before.every(o => outcome.RoleOverrides.some(a => a.role === o.role && a.concept === o.concept && a.action === o.action && a.level === o.level)), C.OverrideLost)
                 assert.ok(C.Holds(await manualData.Read(env, C.ReadAll)), C.UpgradeReadLost)
 
                 // 7. A dev environment's creator (the owner) promotes its graph into the runtime environment.
                 const graphs = new StackLoopGraphs(ownerApi)
-                const dev = await environments.Create(C.DevEnvName, Template.DevBlank, EnvType.Development)
+                await environments.Create(C.DevEnvName, Template.DevBlank, EnvType.Development)
                 try
                 {
-                    assert.equal(dev.status, EnvStatus.Running, C.DevNotRunning)
-                    await graphs.Create(C.DevEnvName, C.DevGraph, C.DevGraphDescription)
-                    assert.equal((await graphs.Promote(C.DevEnvName, C.DevGraph, env)).targetEnv, env, C.PromoteEmpty)
+                    await C.RetryUntilReady(() => graphs.Create(C.DevEnvName, C.DevGraph, C.DevGraphDescription))
+                    assert.equal((await graphs.Promote(C.DevEnvName, C.DevGraph, env)).targetEnv, env, C.PromoteWrongTarget)
                 }
                 finally
                 {
-                    await environments.Delete(C.DevEnvName)
+                    await C.DeleteQuietly(environments, C.DevEnvName)
                 }
             })
         }
@@ -170,6 +173,41 @@ class SecurityCapstone
             {
                 rmSync(folder, { recursive: true, force: true })
             }
+        }
+    }
+
+    /** Retries a call that fails while the dev environment is still provisioning, until the readiness window closes; the last error is kept. */
+    private static async RetryUntilReady(call: () => Promise<void>): Promise<void>
+    {
+        const C = SecurityCapstone
+        const deadline = Date.now() + C.ReadyTimeoutMs
+        let last: unknown
+        while (Date.now() < deadline)
+        {
+            try
+            {
+                await call()
+                return
+            }
+            catch (error)
+            {
+                last = error
+                await new Promise(resolve => setTimeout(resolve, C.ReadyIntervalMs))
+            }
+        }
+        throw new Error(C.DevNeverReady, { cause: last })
+    }
+
+    /** Teardown must not mask the assertion that is already failing. */
+    private static async DeleteQuietly(environments: { Delete(name: string): Promise<boolean> }, name: string): Promise<void>
+    {
+        try
+        {
+            await environments.Delete(name)
+        }
+        catch
+        {
+            // best effort; the original error (if any) must survive
         }
     }
 
