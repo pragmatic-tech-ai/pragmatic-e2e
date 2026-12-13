@@ -97,6 +97,8 @@ class SecurityCapstone
     private static readonly DevNeverReady = 'dev environment did not accept a graph within the readiness window'
     private static readonly ReadyTimeoutMs = 120_000
     private static readonly ReadyIntervalMs = 3_000
+    private static readonly BusinessUnitNotNested = 'the stored security model must hold the capstone business unit nested under a root unit (two levels deep)'
+    private static readonly MemberNotInUnit = 'the stored security model must place the team members in the nested business unit'
     private static readonly NoConceptOverride = 'the security model carries no role override for the deployed concept before the upgrade'
 
     public static async Run(): Promise<void>
@@ -144,6 +146,11 @@ class SecurityCapstone
                     ManualMember: manual.PrincipalId,
                     SyncedMember: synced.PrincipalId,
                 }))
+
+                const stored = await environments.AdminGetSecurityModel(env)
+                const unit = stored?.businessUnits.find(u => u.id === SecurityCapstonePlan.ChildUnitId)
+                assert.ok(unit?.parent !== undefined && stored?.businessUnits.some(u => u.id === unit.parent && u.parent === undefined), C.BusinessUnitNotNested)
+                assert.ok([manual, synced].every(m => stored?.users.find(u => u.principalId === m.PrincipalId)?.businessUnitId === SecurityCapstonePlan.ChildUnitId), C.MemberNotInUnit)
 
                 // 3. Synced group membership (simulated IdP directory sync), then the effective team rosters.
                 await new SyncedGroupClient(ownerApi).Inject(env, SecurityCapstonePlan.IdpGroup, [synced.PrincipalId])
