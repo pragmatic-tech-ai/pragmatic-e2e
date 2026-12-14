@@ -47,12 +47,10 @@ jobs:
         run: npm run siblings
       - name: Build :dev images from the pinned sibling source (carries the new routes)
         run: npx tsx src/dev/dev-images.ts
-      - name: Build Plexus at the journey-open-surface branch (sp0 client runtime)
-        run: |
-          cd "$PRAGMATIC_PLEXUS_REPO"
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run build
-          ( cd apps/plexus && npx playwright install chromium )
+      # Plexus (sp0's client runtime) is NOT built here: like journey.yml, this relies on the hive's PRAGMATIC_PLEXUS_REPO
+      # checkout being pre-built (own node_modules with the Linux native binaries, apps/plexus/out, Playwright Chromium).
+      # A workflow `npm ci` here reinstalls on Linux and trips the npm optional-dependency bug (npm/cli#4828), dropping
+      # rollup/esbuild native binaries and breaking electron-vite. Keep the hive checkout built out of band.
       - name: Capstones (report-only; inside the staff-hive standdown window)
         id: capstones
         continue-on-error: true
