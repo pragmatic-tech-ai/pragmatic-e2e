@@ -27,6 +27,10 @@ jobs:
     env:
       NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
       PRAGMATIC_PLEXUS_REPO: /root/work/architecture-agent/plexus
+      # The :dev image bake and the live-loop stack read the FULL sibling checkouts (own node_modules, UIs built by the
+      # bake's Dockerfile) from here — the hive dev tree, where pragmatic-env-server sits at the capstone commit. This is
+      # NOT the runner's `repos/` source checkouts that `npm run siblings` lays down for the harness's black-box imports.
+      PRAGMATIC_E2E_REPOS_DIR: /root/work/architecture-agent
       E2E_LIVE: '1'
       E2E_BACKEND: kind
       CAPSTONE_SPECS: ${{ github.event.inputs.specs || 'src/e2e/capstones/tests/sp0-capstone-e2e.test.ts src/e2e/capstones/tests/sp1-capstone-e2e.test.ts src/e2e/capstones/tests/security-capstone-e2e.test.ts' }}
