@@ -18,19 +18,19 @@ import { Sp1AppBuilder, BuiltSp1App } from './sp1-app-builder.js'
 import { TodlRemoteBuildRegistry } from './todl-remote-build-registry.js'
 
 /**
- * Builds the richer security-capstone fixture: the sp1 `task` concept (unchanged, so every existing capstone step keeps
+ * Builds the richer access-control-acceptance fixture: the sp1 `task` concept (unchanged, so every existing acceptance step keeps
  * working) plus a `person` concept carrying a SECURED `salary` field (and the `Compensation` profile that grants it), an
  * OWNED `project` concept (record-level scope, so per-row sharing is meaningful) and a reified `assignment` edge concept
  * linking person to project (an edge is visible only when both endpoints are). The UI is generated for the three
  * user-facing concepts and built through the same `html-bundle-remote` pipeline as `Sp1AppBuilder`.
  */
-export class CapstoneAppBuilder
+export class AcceptanceAppBuilder
 {
     public static readonly TaskConcept = Sp1AppBuilder.Concept
     public static readonly PersonConcept = 'sp1.person'
     public static readonly ProjectConcept = 'sp1.project'
     public static readonly AssignmentConcept = 'sp1.assignment'
-    public static readonly GeneratedConcepts: readonly string[] = [CapstoneAppBuilder.TaskConcept, CapstoneAppBuilder.PersonConcept, CapstoneAppBuilder.ProjectConcept]
+    public static readonly GeneratedConcepts: readonly string[] = [AcceptanceAppBuilder.TaskConcept, AcceptanceAppBuilder.PersonConcept, AcceptanceAppBuilder.ProjectConcept]
     public static readonly NameField = 'name'
     public static readonly SalaryField = 'salary'
     public static readonly FromField = 'from'
@@ -41,23 +41,23 @@ export class CapstoneAppBuilder
     private static readonly FlavorId = 'html-bundle-remote'
     private static readonly BuildSystemId = 'html-bundle'
     private static readonly ManifestFile = 'project.plexus'
-    private static readonly ModelFile = 'model.capstone.todl'
+    private static readonly ModelFile = 'model.acceptance.todl'
     private static readonly Utf8 = 'utf8'
-    private static readonly ScratchPrefix = 'capstone-app-'
+    private static readonly ScratchPrefix = 'acceptance-app-'
     private static readonly ProjectDir = 'project'
     private static readonly ScratchOutName = 'scratch'
     private static readonly BuildFailed = 'remote build failed: '
-    private static readonly AppName = 'capstone'
+    private static readonly AppName = 'acceptance'
     private static readonly ProjectType = 'application'
-    private static readonly ProjectName = 'capstone-app'
+    private static readonly ProjectName = 'acceptance-app'
     private static readonly PackageVersion = '0.1.0'
 
     private static readonly ProjectManifestText = JSON.stringify({
-        type: CapstoneAppBuilder.ProjectType,
-        name: CapstoneAppBuilder.ProjectName,
+        type: AcceptanceAppBuilder.ProjectType,
+        name: AcceptanceAppBuilder.ProjectName,
         version: 1,
-        id: CapstoneAppBuilder.ProjectName,
-        packageVersion: CapstoneAppBuilder.PackageVersion,
+        id: AcceptanceAppBuilder.ProjectName,
+        packageVersion: AcceptanceAppBuilder.PackageVersion,
     })
 
     // The `task` concept text mirrors Sp1AppBuilder's private ModelText (not shared: it is private there and sp1 stays untouched).
@@ -96,7 +96,7 @@ export class CapstoneAppBuilder
             '        person.salary : read, update, create;',
             '    }',
             '',
-            '    model CapstoneModel : sp1',
+            '    model AcceptanceModel : sp1',
             '    {',
             '    }',
             '}',
@@ -106,13 +106,13 @@ export class CapstoneAppBuilder
     /** The TODL source of the fixture model (the sp1 task, plus person/project/assignment, the secured field and its profile). */
     public static ModelSource(): string
     {
-        return CapstoneAppBuilder.ModelText
+        return AcceptanceAppBuilder.ModelText
     }
 
     /** Runs the generation + remote build and returns the deploy request source. The caller disposes the result. */
     public static async Build(): Promise<BuiltSp1App>
     {
-        const C = CapstoneAppBuilder
+        const C = AcceptanceAppBuilder
         const root = mkdtempSync(join(tmpdir(), C.ScratchPrefix))
         const projectDir = join(root, C.ProjectDir)
         const project = new NodeFsStorage(projectDir)
@@ -149,7 +149,7 @@ export class CapstoneAppBuilder
             new ConceptCrudViewModelGenerator(),
         ])
         const model = new ProjectModelProvider(project, manifest, source)
-        for (const concept of CapstoneAppBuilder.GeneratedConcepts)
+        for (const concept of AcceptanceAppBuilder.GeneratedConcepts)
         {
             await service.GenerateFor(project, manifest, model, concept)
         }

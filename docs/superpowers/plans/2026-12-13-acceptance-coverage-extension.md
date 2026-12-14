@@ -1,21 +1,21 @@
-# Capstone-Coverage Extension Implementation Plan
+# Acceptance-Coverage Extension Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** reinstate the `sp0`, `sp1` and `security` capstones as two-runtime journeys that assert against a really-deployed app, growing the harness's public surface (and one new product route) per the approved design.
+**Goal:** reinstate the `sp0`, `sp1` and `security` acceptance as two-runtime journeys that assert against a really-deployed app, growing the harness's public surface (and one new product route) per the approved design.
 
-**Architecture:** the server runtime provisions a kind env and now also opens its per-env runtime endpoint (via the existing `PortForwardLoopReach`) and mints a per-env account token; the client runtime authors+deploys via Plexus and renders the served app; capstones slot into `Scenario.Run` as `body` callbacks. Most admin/security routes already exist (`ILoopEnvironments.Admin*`) and are used as-is; the genuinely-missing pieces are built properly in env-server + the sibling platform-admin tenant-api — a connector-credential secret store + route, and a synced-group injection store + route.
+**Architecture:** the server runtime provisions a kind env and now also opens its per-env runtime endpoint (via the existing `PortForwardLoopReach`) and mints a per-env account token; the client runtime authors+deploys via Plexus and renders the served app; acceptance slot into `Scenario.Run` as `body` callbacks. Most admin/security routes already exist (`ILoopEnvironments.Admin*`) and are used as-is; the genuinely-missing pieces are built properly in env-server + the sibling platform-admin tenant-api — a connector-credential secret store + route, and a synced-group injection store + route.
 
 **Tech Stack:** TypeScript, `tsx --test`; Playwright/Electron (client runtime); kind/helm stack via `E2E_BACKEND=kind` on the hive.
 
-**Spec:** `docs/superpowers/specs/2026-12-13-capstone-coverage-extension-design.md`
+**Spec:** `docs/superpowers/specs/2026-12-13-acceptance-coverage-extension-design.md`
 
 ## Global Constraints
 
 - No `pragmatic-tenant-plane` dependency; no in-process console/engine composition. The only accepted cross-repo reach is the existing `repos/pragmatic-platform-admin/src/runtime-reader-security.js` import (identity+protocol only), already used by `loop-orchestrator.ts`. Add no new console-internals import.
 - **Develop the genuinely-missing pieces (owner decision ii), no workarounds:** build a real synced-group injection store/route (not `GroupRoleMap` mapping) and real connector-credential secret storage (not the existing mode-selector key). Routes that genuinely already exist — security-changes read, team-members read, security-model/grant/account, deploy + deploy-token, graph promote — are simply *used* (that is not a workaround). Do not invent parallel versions of those.
 - **New routes land in the SIBLING repos**, not the vendored copy: `D:\architecture-agent\pragmatic-env-server` and `D:\architecture-agent\pragmatic-platform-admin`. (`pragmatic-e2e/repos/pragmatic-platform-admin/src` has no tenant-api and is NOT the live source.)
-- **Route-honesty fail rule:** every server-runtime route the harness calls must back a real endpoint. Where a capstone step needs a route that does not exist and this plan does not add it, that step stays a named `test.skip` with a one-line reason and is filed as a product request — never faked.
+- **Route-honesty fail rule:** every server-runtime route the harness calls must back a real endpoint. Where a acceptance step needs a route that does not exist and this plan does not add it, that step stays a named `test.skip` with a one-line reason and is filed as a product request — never faked.
 - Secret material (account token/password, connector creds, deploy token) stays as private temp-file **paths** on the handle/creds; never inline or logged.
 - OOP, Allman braces, PascalCase public members/interfaces, no inline string literals (hoist to `private static readonly`). Run tests on the hive (`hive.cmd run --wsl pragmatic-e2e`); install with `${NODE_AUTH_TOKEN}=${CI_TOKEN}`.
 
@@ -66,7 +66,7 @@
 - [ ] Step 4: Run; expect PASS.
 - [ ] Step 5: Commit.
 
-### Task 3: Server-runtime deploy client (deploy path b — used by the generated-bundle capstones sp1/security)
+### Task 3: Server-runtime deploy client (deploy path b — used by the generated-bundle acceptance sp1/security)
 
 **Files:**
 - Modify: `src/runtime/server/*` (new `DeployClient`)
@@ -83,21 +83,21 @@
 - [ ] Step 4: Run; expect PASS.
 - [ ] Step 5: Commit.
 
-### Task 4: Client-runtime authoring+deploy (deploy path a) + browser proof + sp0 capstone
+### Task 4: Client-runtime authoring+deploy (deploy path a) + browser proof + sp0 acceptance
 
-This task delivers **deploy path (a)** — the author-via-Plexus loop — so both owner-chosen paths have a real consumer: sp0 authors via Plexus (path a); the generated-bundle capstones (sp1/security) deploy via the Task 3 API (path b).
+This task delivers **deploy path (a)** — the author-via-Plexus loop — so both owner-chosen paths have a real consumer: sp0 authors via Plexus (path a); the generated-bundle acceptance (sp1/security) deploy via the Task 3 API (path b).
 
 **Files:**
 - Modify: `src/runtime/client/client-runtime.ts` (two new Plexus legs: an author→publish→deploy leg, and a served-app browser-proof leg) — follow the existing leg / `IPlexusSurface` seam
-- Modify: `src/e2e/capstones/tests/sp0-capstone-e2e.test.ts` (un-skip, implement)
-- Test: the capstone itself is the test.
+- Modify: `src/e2e/acceptance/tests/sp0-acceptance.test.ts` (un-skip, implement)
+- Test: the acceptance itself is the test.
 
 **Interfaces:**
 - Consumes: Task 1 `AppUrl`/`RuntimeWsUrl`, Task 2 account token; the client runtime's `IPlexusSurface`/leg seam; the live-loop served-app sign-in (cookie/browser-login) pattern (the same path the Plexus runtime-live-loop already uses to author+publish). No Task 3 dependency — path (a) deploys through Plexus itself.
-- Produces: a client-runtime authoring+deploy leg and a browser-proof leg reusable by other capstones.
+- Produces: a client-runtime authoring+deploy leg and a browser-proof leg reusable by other acceptance.
 
 - [ ] Step 1: Add the author→publish→deploy Plexus leg (drive Plexus to author a trivial app and publish/deploy it to the provisioned env) and a served-app browser-proof leg that signs in and reads a live env value from `AppUrl`.
-- [ ] Step 2: Un-skip `sp0-capstone-e2e.test.ts`; implement as a `Scenario.Run` body: author+publish+deploy a minimal app via Plexus (path a), then render+assert a live env value via the proof leg. Drop the `SkipReason` constants.
+- [ ] Step 2: Un-skip `sp0-acceptance.test.ts`; implement as a `Scenario.Run` body: author+publish+deploy a minimal app via Plexus (path a), then render+assert a live env value via the proof leg. Drop the `SkipReason` constants.
 - [ ] Step 3: Run on the hive (`E2E_BACKEND=kind`); expect PASS.
 - [ ] Step 4: Commit.
 
@@ -121,10 +121,10 @@ This task delivers **deploy path (a)** — the author-via-Plexus loop — so bot
 - [ ] Step 4: Run; expect PASS.
 - [ ] Step 5: Commit.
 
-### Task 6: sp1 capstone
+### Task 6: sp1 acceptance
 
 **Files:**
-- Modify: `src/e2e/capstones/tests/sp1-capstone-e2e.test.ts` (un-skip, implement)
+- Modify: `src/e2e/acceptance/tests/sp1-acceptance.test.ts` (un-skip, implement)
 - Consumes: `sp1-app-builder.ts`, Task 3 deploy, Task 5 CRUD, existing `ILoopEnvironments.AdminSetSecurityModel`/`AdminGrantRole`/`AdminCreateAccount`.
 
 - [ ] Step 1: Un-skip; implement as a `Scenario.Run` body — generate the per-concept CRUD app (`sp1-app-builder`), deploy it, set the per-concept security model + grant the admin role (existing routes), do admin CRUD (Task 5), then assert the reader/ungranted principal is **denied** (fail-closed authorization error). Drop the `SkipReason` constants.
@@ -133,7 +133,7 @@ This task delivers **deploy path (a)** — the author-via-Plexus loop — so bot
 
 ---
 
-## Slice security — build the one new route, then full-breadth capstone
+## Slice security — build the one new route, then full-breadth acceptance
 
 ### Task 7: NEW connector-credentials route (env-server + sibling platform-admin)
 
@@ -192,7 +192,7 @@ The recon found no group store / IdP registrar API (only the local-account regis
 ### Task 9: Upgrade (second-version deploy) + post-upgrade survival read
 
 **Files:**
-- Modify: `src/runtime/server/*` (a thin `Upgrade` helper reusing Task 3 `DeployClient` for a second version) — or fold into the capstone if trivial
+- Modify: `src/runtime/server/*` (a thin `Upgrade` helper reusing Task 3 `DeployClient` for a second version) — or fold into the acceptance if trivial
 - Test: `src/runtime/tests/upgrade-survival.test.ts` (unit, fake transport) if a helper is added
 
 **Interfaces:**
@@ -204,10 +204,10 @@ The recon found no group store / IdP registrar API (only the local-account regis
 - [ ] Step 4: Run; expect PASS.
 - [ ] Step 5: Commit.
 
-### Task 10: security capstone (full tier-1 breadth)
+### Task 10: access-control acceptance (full tier-1 breadth)
 
 **Files:**
-- Modify: `src/e2e/capstones/tests/security-capstone-e2e.test.ts` (un-skip, implement)
+- Modify: `src/e2e/acceptance/tests/access-control-acceptance.test.ts` (un-skip, implement)
 
 **Interfaces:**
 - Consumes: Tasks 1–9 (endpoint, token, both deploy paths, CRUD, connector-creds route, synced-group injection, admin-read wrappers, upgrade), plus existing `AdminSetSecurityModel`/`AdminGrantRole`/`AdminCreateAccount` and `ILoopGraphs.Promote`.
@@ -223,4 +223,4 @@ The recon found no group store / IdP registrar API (only the local-account regis
 
 - Build order matters across repos: **Tasks 7 and 7b (env-server + platform-admin) before** Task 8's wrappers and Task 10's CRM/synced-group steps. The sibling repos must build and their images be reachable on the hive before the e2e client calls the new routes.
 - sp0 (Tasks 1–4) and sp1 (Tasks 5–6) are self-contained in pragmatic-e2e and can land and prove value before the cross-repo security slice.
-- Verification is the capstones running on the hive (`E2E_BACKEND=kind`), not just unit tests.
+- Verification is the acceptance running on the hive (`E2E_BACKEND=kind`), not just unit tests.

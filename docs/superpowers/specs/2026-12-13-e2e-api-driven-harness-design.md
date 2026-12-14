@@ -125,7 +125,7 @@ a standing environment).
 | `live-loop` (boots real platform via API, but also imports `BundleBuilder`/`K8sManifestBuilder`/`EnvironmentWorkloadFactory` + heavy kind/helm from source) | **Server runtime** for its API drives; its product-logic imports are **dropped** (console does that work). Its kind/helm bring-up is reconsidered under "Open decisions". |
 | `e2e/consoles` (owner resets, oidc clients, provisioning, desktop relay — in-process `ControlPlaneHost`/`TenantConsoleHost` + SQL stores) | **Server runtime** via API/agentic; DB-level assertions re-expressed or flagged (gaps) |
 | `smoke` (~15 files, in-process hosts) | **Server runtime** via API/agentic; any user-visible assertion that belongs to the UI → **client runtime** |
-| `e2e/capstones` (`sp1-app-builder` — authoring a solution end-to-end) | **Client runtime** (Plexus authors + the UI result) with **server runtime** provisioning/seeding the environment; `'architecture'`→`'application'` literal fixes ride along on the current generation |
+| `e2e/acceptance` (`sp1-app-builder` — authoring a solution end-to-end) | **Client runtime** (Plexus authors + the UI result) with **server runtime** provisioning/seeding the environment; `'architecture'`→`'application'` literal fixes ride along on the current generation |
 
 ## Open decisions (need owner sign-off)
 
@@ -164,7 +164,7 @@ a standing environment).
 2. **`e2e/consoles` → server runtime.** Convert the console tests; resolve their DB-assertion
    gaps here (most live here).
 3. **`smoke` → server runtime** (+ move any UI-shaped assertion to the client runtime).
-4. **`capstones` → client runtime** (server runtime provisions/seeds); apply the literal fixes.
+4. **`acceptance` → client runtime** (server runtime provisions/seeds); apply the literal fixes.
 5. **Cutover.** Bump e2e to the current generation, delete every `pragmatic-tenant-plane`
    import, drop the `legacy-peer-deps` tolerance, reinstall, run the full suite on the hive.
 

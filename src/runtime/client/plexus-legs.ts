@@ -7,10 +7,10 @@ import { AuthorDeployRequest, ServedAppProofRequest, type IPlexusSurface } from 
 /** Authors the trivial app in Plexus and publishes/deploys it to the provisioned environment (deploy path a). */
 export class AuthorDeployLeg
 {
-    /** Plexus's own spec for this leg (apps/plexus/e2e/capstone/author-deploy.spec.ts): the spec authors and publishes through the real app. */
+    /** Plexus's own spec for this leg (apps/plexus/e2e/acceptance/author-deploy.spec.ts): the spec authors and publishes through the real app. */
     private static readonly AppFolder = 'apps/plexus'
     private static readonly Program = 'xvfb-run'
-    private static readonly SpecArgv: readonly string[] = ['-a', '--server-args=-screen 0 1920x1080x24', 'npx', 'playwright', 'test', 'e2e/capstone/author-deploy', '--reporter=line']
+    private static readonly SpecArgv: readonly string[] = ['-a', '--server-args=-screen 0 1920x1080x24', 'npx', 'playwright', 'test', 'e2e/acceptance/author-deploy', '--reporter=line']
     private static readonly SpecTimeoutMs = 14 * 60_000
     private static readonly TailChars = 4000
     private static readonly Utf8 = 'utf8'
@@ -42,11 +42,11 @@ export class AuthorDeployLeg
     private static readonly EnvRealmIssuer = 'PLEXUS_E2E_REALM_ISSUER'
     private static readonly EnvEnvironment = 'PLEXUS_JOURNEY_ENVIRONMENT'
     private static readonly EnvConsoleAddress = 'PLEXUS_JOURNEY_CONSOLE_ADDRESS'
-    private static readonly EnvAppId = 'PLEXUS_CAPSTONE_APP_ID'
-    private static readonly EnvExpectedText = 'PLEXUS_CAPSTONE_EXPECTED_TEXT'
-    private static readonly EnvAppUrl = 'PLEXUS_CAPSTONE_APP_URL'
-    private static readonly EnvRuntimeWsUrl = 'PLEXUS_CAPSTONE_RUNTIME_WS_URL'
-    private static readonly EnvEnvironmentId = 'PLEXUS_CAPSTONE_ENVIRONMENT_ID'
+    private static readonly EnvAppId = 'PLEXUS_ACCEPTANCE_APP_ID'
+    private static readonly EnvExpectedText = 'PLEXUS_ACCEPTANCE_EXPECTED_TEXT'
+    private static readonly EnvAppUrl = 'PLEXUS_ACCEPTANCE_APP_URL'
+    private static readonly EnvRuntimeWsUrl = 'PLEXUS_ACCEPTANCE_RUNTIME_WS_URL'
+    private static readonly EnvEnvironmentId = 'PLEXUS_ACCEPTANCE_ENVIRONMENT_ID'
     private static readonly RepoMissing = 'the Plexus repository is not configured (PRAGMATIC_PLEXUS_REPO)'
     private static readonly SpecFailed = 'the Plexus author-and-deploy spec failed with code '
     private static readonly OutputTail = '; output tail: '

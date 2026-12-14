@@ -1,7 +1,7 @@
 import type { InjectSyncedGroupParams } from '../wire/wire-types.js'
 import { LoopApiAnswers, type ILoopApi } from './loop-api.js'
 
-/** What the security capstone needs to simulate an external IdP directory sync: set a group's membership on an environment. */
+/** What the access-control acceptance needs to simulate an external IdP directory sync: set a group's membership on an environment. */
 export interface ISyncedGroupClient
 {
     /**

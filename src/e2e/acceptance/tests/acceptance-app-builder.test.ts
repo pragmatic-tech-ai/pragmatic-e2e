@@ -1,24 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { compilePackage } from '@pragmatic-tech-ai/todl'
-import { CapstoneAppBuilder } from '../capstone-app-builder.js'
+import { AcceptanceAppBuilder } from '../acceptance-app-builder.js'
 
-class CapstoneAppBuilderTests
+class AcceptanceAppBuilderTests
 {
-    private static readonly SourceUri = 'capstone.todl'
-    private static readonly PackageId = 'capstone-app'
+    private static readonly SourceUri = 'acceptance.todl'
+    private static readonly PackageId = 'acceptance-app'
     private static readonly PackageVersion = '1.0.0'
 
     private static Compile(): ReturnType<typeof compilePackage>
     {
-        const T = CapstoneAppBuilderTests
-        return compilePackage([], [{ uri: T.SourceUri, text: CapstoneAppBuilder.ModelSource() }], { id: T.PackageId, version: T.PackageVersion })
+        const T = AcceptanceAppBuilderTests
+        return compilePackage([], [{ uri: T.SourceUri, text: AcceptanceAppBuilder.ModelSource() }], { id: T.PackageId, version: T.PackageVersion })
     }
 
     public static Run(): void
     {
-        const T = CapstoneAppBuilderTests
-        const B = CapstoneAppBuilder
+        const T = AcceptanceAppBuilderTests
+        const B = AcceptanceAppBuilder
         test('the model source compiles cleanly', () =>
         {
             const out = T.Compile()
@@ -41,4 +41,4 @@ class CapstoneAppBuilderTests
     }
 }
 
-CapstoneAppBuilderTests.Run()
+AcceptanceAppBuilderTests.Run()

@@ -1,7 +1,7 @@
 import type { ConnectorCredentialsStatusDto, SetConnectorCredentialsParams } from '../wire/wire-types.js'
 import { LoopApiAnswers, type ILoopApi } from './loop-api.js'
 
-/** What the security capstone needs to set a connector credential on an environment and read back its non-secret metadata. */
+/** What the access-control acceptance needs to set a connector credential on an environment and read back its non-secret metadata. */
 export interface IConnectorSecretClient
 {
     /** Stores the connector's secret in the environment (the tenant owner, Admin-gated); resolves once the environment acknowledged it. */

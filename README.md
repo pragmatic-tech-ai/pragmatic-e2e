@@ -8,7 +8,7 @@ container repository can own it. Seeded from pragmatic-server (dev-kit plan A3, 
 | `src/live-loop/` | The Plexus runtime live-loop stack (`live-loop-stack.ts up/down`) and its orchestrator (`loop-orchestrator.ts`), which Plexus's e2e spawns |
 | `src/dev/` | The durable local dev stack (`dev-up.sh`, `dev-seed.sh`, `dev-down.sh`, the dev kind cluster, the CA trust scripts) |
 | `src/smoke/` | Operator-run smokes against Docker, kind and live consoles (not `*.test.ts`; each file says how to run it) |
-| `src/e2e/` | Tests that span containers: the consoles (platform admin, tenant admin, edge, IdP), the env cluster (env server and gateway) and the capstones |
+| `src/e2e/` | Tests that span containers: the consoles (platform admin, tenant admin, edge, IdP), the env cluster (env server and gateway) and the acceptance |
 | `src/stack/` | `RepositoryRoots` (where the services' checkouts are) and `SiblingCheckouts` (the pinned sources the tests import) |
 | `src/journey/` | The stage F journey harness: the owner journey against the **live** platform, leg by leg, per hive path (`npm run journey`) |
 

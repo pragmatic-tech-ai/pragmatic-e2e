@@ -170,14 +170,14 @@ The foundation tasks (1–6) are **unit-tested against fixtures** — request bu
 - [ ] **Step 3:** Run the smoke suite on the hive, expect PASS.
 - [ ] **Step 4: Commit.**
 
-## Task 10: Migrate `capstones` + cut over to the current generation
+## Task 10: Migrate `acceptance` + cut over to the current generation
 
 **Files:**
-- Modify: `src/e2e/capstones/sp1-app-builder.ts` (`'architecture'` → `'application'`), `src/e2e/capstones/fixtures/hello-app/project.plexus` (`"architecture"` → `"application"`), the capstone tests
+- Modify: `src/e2e/acceptance/sp1-app-builder.ts` (`'architecture'` → `'application'`), `src/e2e/acceptance/fixtures/hello-app/project.plexus` (`"architecture"` → `"application"`), the acceptance tests
 - Modify: `package.json` (deps → current generation), `.npmrc` (drop `legacy-peer-deps`), `package-lock.json`
 - Modify/clean: `src/live-loop/` — remove the product-logic imports (`BundleBuilder`, `K8sManifestBuilder`, `EnvironmentWorkloadFactory`, `PortAllocator`), driving those via the console instead
 
-- [ ] **Step 1:** Convert the capstones to the client runtime (Plexus authors + asserts) with the server runtime provisioning/seeding via `Scenario`.
+- [ ] **Step 1:** Convert the acceptance to the client runtime (Plexus authors + asserts) with the server runtime provisioning/seeding via `Scenario`.
 - [ ] **Step 2:** Apply the `architecture`→`application` literal fixes.
 - [ ] **Step 3:** Clean `live-loop` of its tenant-plane product-logic imports.
 - [ ] **Step 4:** Bump `package.json` to the current generation, delete every remaining `pragmatic-tenant-plane` dependency, remove the `legacy-peer-deps` tolerance from `.npmrc`, reinstall with `${CI_TOKEN}`.

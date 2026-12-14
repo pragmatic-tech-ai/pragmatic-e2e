@@ -15,23 +15,23 @@ import { AppDataClient, AppDataDeniedError } from '../../../runtime/server/app-d
 import { DeployClient } from '../../../runtime/server/deploy-client.js'
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
 import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
-import { Sp1SecurityPlan } from '../sp1-security-plan.js'
+import { Sp1AccessControlPlan } from '../sp1-access-control-plan.js'
 
 /**
- * SP1 capstone: generate a per-concept CRUD app, configure roles live, admin CRUD + reader RBAC denial.
+ * SP1 acceptance: generate a per-concept CRUD app, configure roles live, admin CRUD + reader RBAC denial.
  *
  * Live (kind) only, gated by `LiveGate`. Provisions an environment, deploys the generated bundle over the runtime
  * websocket (`DeployClient`), sets the per-concept security model (`AdminSetSecurityModel`: owner = System Administrator,
  * reader = Reader), then drives create/read/update/delete as the owner and asserts the reader (write) and an ungranted
  * account (write and read) are refused with `AppDataDeniedError`.
  */
-class Sp1Capstone
+class Sp1Acceptance
 {
-    public static readonly Title = 'SP1 capstone: generate a per-concept CRUD app, configure roles live, admin CRUD + reader RBAC denial'
+    public static readonly Title = 'SP1 acceptance: generate a per-concept CRUD app, configure roles live, admin CRUD + reader RBAC denial'
     public static readonly TimeoutMs = 30 * 60_000
     public static readonly EvidencePrefix = 'sp1-evidence-'
-    private static readonly TitleValue = 'write the capstone'
-    private static readonly UpdatedTitleValue = 'write the capstone, twice'
+    private static readonly TitleValue = 'write the acceptance'
+    private static readonly UpdatedTitleValue = 'write the acceptance, twice'
     private static readonly PriorityValue = 1
     private static readonly UpdatedPriorityValue = 2
     private static readonly ReadAll = 'MATCH (n:task) RETURN n.title'
@@ -47,7 +47,7 @@ class Sp1Capstone
 
     public static async Run(): Promise<void>
     {
-        const C = Sp1Capstone
+        const C = Sp1Acceptance
         let folder: string | undefined
         let composed: ComposedScenario | undefined
         let built: BuiltSp1App | undefined
@@ -81,7 +81,7 @@ class Sp1Capstone
                 const ungranted = await accounts.Mint(env, handle.EnvironmentId, handle.AppUrl, AccountKind.Ungranted)
                 const catalog = await environments.AdminGetSecurityCatalog(env)
                 const current = await environments.AdminGetSecurityModel(env)
-                await environments.AdminSetSecurityModel(env, Sp1SecurityPlan.Build(current, catalog, Sp1AppBuilder.Concept, ownerPrincipal, reader.PrincipalId))
+                await environments.AdminSetSecurityModel(env, Sp1AccessControlPlan.Build(current, catalog, Sp1AppBuilder.Concept, ownerPrincipal, reader.PrincipalId))
 
                 // 3. Owner: admin CRUD succeeds.
                 const ownerData = AppDataClient.FromTokenFile(handle.RuntimeWsUrl, owner.AccountTokenFile)
@@ -126,7 +126,7 @@ class Sp1Capstone
     }
 }
 
-test(Sp1Capstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: Sp1Capstone.TimeoutMs }, async () =>
+test(Sp1Acceptance.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: Sp1Acceptance.TimeoutMs }, async () =>
 {
-    await Sp1Capstone.Run()
+    await Sp1Acceptance.Run()
 })

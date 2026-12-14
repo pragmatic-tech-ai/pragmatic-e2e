@@ -2,22 +2,22 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SecurityCatalogDto } from '@pragmatic-tech-ai/pragmatic-protocol'
 import { BaseRole } from '@pragmatic-tech-ai/pragmatic-identity'
-import { SecurityCapstonePlan } from '../security-capstone-plan.js'
+import { AccessControlAcceptancePlan } from '../access-control-acceptance-plan.js'
 
-class SecurityCapstonePlanTests
+class AccessControlAcceptancePlanTests
 {
     private static readonly Concept = 'sp1.task'
     private static readonly Who = { Owner: 'o-1', Reader: 'r-1', ManualMember: 'm-1', SyncedMember: 's-1' }
 
     private static Catalog(): SecurityCatalogDto
     {
-        return { concepts: [{ name: SecurityCapstonePlanTests.Concept }] } as unknown as SecurityCatalogDto
+        return { concepts: [{ name: AccessControlAcceptancePlanTests.Concept }] } as unknown as SecurityCatalogDto
     }
 
     public static Run(): void
     {
-        const T = SecurityCapstonePlanTests
-        const P = SecurityCapstonePlan
+        const T = AccessControlAcceptancePlanTests
+        const P = AccessControlAcceptancePlan
         test('Build nests a child business unit under the root and places both members in it', () =>
         {
             const model = P.Build(undefined, T.Catalog(), T.Concept, T.Who)
@@ -46,4 +46,4 @@ class SecurityCapstonePlanTests
     }
 }
 
-SecurityCapstonePlanTests.Run()
+AccessControlAcceptancePlanTests.Run()

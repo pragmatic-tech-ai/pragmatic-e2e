@@ -2,9 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { SecurityCatalogDto } from '@pragmatic-tech-ai/pragmatic-protocol'
 import { BaseRole } from '@pragmatic-tech-ai/pragmatic-identity'
-import { Sp1SecurityPlan } from '../sp1-security-plan.js'
+import { Sp1AccessControlPlan } from '../sp1-access-control-plan.js'
 
-class Sp1SecurityPlanTests
+class Sp1AccessControlPlanTests
 {
     private static readonly Owner = 'e2e-owner-aa'
     private static readonly Reader = 'e2e-reader-bb'
@@ -15,15 +15,15 @@ class Sp1SecurityPlanTests
 
     private static Catalog(): SecurityCatalogDto
     {
-        return { concepts: [{ name: Sp1SecurityPlanTests.Concept }] } as unknown as SecurityCatalogDto
+        return { concepts: [{ name: Sp1AccessControlPlanTests.Concept }] } as unknown as SecurityCatalogDto
     }
 
     public static Run(): void
     {
-        const T = Sp1SecurityPlanTests
+        const T = Sp1AccessControlPlanTests
         test('Build makes the owner administrator and the reader read-only; the ungranted account is in neither', () =>
         {
-            const model = Sp1SecurityPlan.Build(undefined, T.Catalog(), T.ShortName, T.Owner, T.Reader)
+            const model = Sp1AccessControlPlan.Build(undefined, T.Catalog(), T.ShortName, T.Owner, T.Reader)
             const holders = (role: string): string[] => model.roleAssignments.filter(a => a.role === role).flatMap(a => a.principalIds)
             assert.deepEqual(holders(BaseRole.Reader), [T.Reader])
             assert.ok(holders(BaseRole.SystemAdministrator).includes(T.Owner))
@@ -32,9 +32,9 @@ class Sp1SecurityPlanTests
         })
         test('Build rejects a concept the catalog lacks', () =>
         {
-            assert.throws(() => Sp1SecurityPlan.Build(undefined, T.Catalog(), T.Absent, T.Owner, T.Reader))
+            assert.throws(() => Sp1AccessControlPlan.Build(undefined, T.Catalog(), T.Absent, T.Owner, T.Reader))
         })
     }
 }
 
-Sp1SecurityPlanTests.Run()
+Sp1AccessControlPlanTests.Run()

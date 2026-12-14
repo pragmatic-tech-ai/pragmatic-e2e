@@ -147,9 +147,9 @@ describe('plexus legs', () =>
         {
             const executor = new RecordingExecutor()
             await new AuthorDeployLeg('/plexus', executor).Run(new AuthorDeployRequest(handle(), files.Stack().creds, T.AppId, T.Value))
-            assert.equal(executor.Env?.PLEXUS_CAPSTONE_APP_ID, T.AppId)
-            assert.equal(executor.Env?.PLEXUS_CAPSTONE_APP_URL, T.Origin)
-            assert.equal(executor.Env?.PLEXUS_CAPSTONE_ENVIRONMENT_ID, T.EnvId)
+            assert.equal(executor.Env?.PLEXUS_ACCEPTANCE_APP_ID, T.AppId)
+            assert.equal(executor.Env?.PLEXUS_ACCEPTANCE_APP_URL, T.Origin)
+            assert.equal(executor.Env?.PLEXUS_ACCEPTANCE_ENVIRONMENT_ID, T.EnvId)
             assert.equal(executor.Env?.PLEXUS_JOURNEY_ENVIRONMENT, 'journey')
             assert.match(executor.Cwd ?? '', /apps[\\/]plexus$/)
         }

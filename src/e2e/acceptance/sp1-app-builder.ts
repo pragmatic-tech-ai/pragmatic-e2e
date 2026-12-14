@@ -27,7 +27,7 @@ import { TodlRemoteBuildRegistry } from './todl-remote-build-registry.js'
  * Builds a per-concept CRUD app whose UI is GENERATED (not hand-authored): it scaffolds a one-concept
  * architecture project, runs TODL's Task-7 `ConceptUiGenerationService` to emit the list + form `.mu`,
  * the CRUD view-models, and the app-root wiring, then runs the same `html-bundle-remote` pipeline the
- * SP0 hello builder uses and shapes the output as a deploy request. The capstone deploys this and drives
+ * SP0 hello builder uses and shapes the output as a deploy request. The acceptance deploys this and drives
  * create/edit/delete against the deployed concept over the live server write leg.
  */
 export class Sp1AppBuilder

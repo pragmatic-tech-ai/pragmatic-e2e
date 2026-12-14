@@ -22,13 +22,13 @@ import { StackLoopGraphs } from '../../../runtime/server/loop-environments.js'
 import { SyncedGroupClient } from '../../../runtime/server/synced-group-client.js'
 import { UpgradeClient } from '../../../runtime/server/upgrade-client.js'
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
-import { CapstoneAppBuilder } from '../capstone-app-builder.js'
-import { RicherFixtureSecurityPlan } from '../richer-fixture-security-plan.js'
-import { SecurityCapstonePlan } from '../security-capstone-plan.js'
+import { AcceptanceAppBuilder } from '../acceptance-app-builder.js'
+import { RicherFixtureAccessControlPlan } from '../richer-fixture-access-control-plan.js'
+import { AccessControlAcceptancePlan } from '../access-control-acceptance-plan.js'
 import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
 
 /**
- * Platform security capstone (full tier-1 breadth), live (kind) only, gated by `LiveGate`.
+ * Platform access-control acceptance (full tier-1 breadth), live (kind) only, gated by `LiveGate`.
  *
  * Provisions a runtime environment, deploys the generated sp1 bundle, then asserts through the owner's tenant API and the
  * runtime websocket: a security-change record for the deploy (`AdminListSecurityChanges`), a business-unit tree with a manual
@@ -37,30 +37,30 @@ import { Sp1AppBuilder, type BuiltSp1App } from '../sp1-app-builder.js'
  * connector credential set and non-secret status (`ConnectorSecretClient`), role overrides surviving a second-version
  * deploy (`UpgradeClient`), and a dev-environment graph promoted into the runtime environment by the owner (`StackLoopGraphs`).
  *
- * The deployed app is the richer `CapstoneAppBuilder` fixture (the sp1 task plus person with a secured salary, an owned
- * project and a reified assignment edge), shaped by `RicherFixtureSecurityPlan`. It also asserts: a secured field the owner sees
+ * The deployed app is the richer `AcceptanceAppBuilder` fixture (the sp1 task plus person with a secured salary, an owned
+ * project and a reified assignment edge), shaped by `RicherFixtureAccessControlPlan`. It also asserts: a secured field the owner sees
  * and the reader does not (`Compensation` profile held by the owner only), a hidden edge (an edge is visible only when both
  * endpoints are, and the project is invisible to the reader), and per-row sharing (`ShareClient` share, then unshare, of the
  * owned project). A record the caller may not see is filtered out of a read rather than refused, so "denied" for a read is
  * asserted as "the marker is absent" (a thrown AppDataDeniedError counts as absent too).
  */
-class SecurityCapstone
+class AccessControlAcceptance
 {
-    public static readonly Title = 'platform security capstone: tier-1 breadth (teams, synced groups, connector creds, upgrade survival)'
+    public static readonly Title = 'platform access-control acceptance: tier-1 breadth (teams, synced groups, connector creds, upgrade survival)'
     public static readonly TimeoutMs = 45 * 60_000
     private static readonly EvidencePrefix = 'security-evidence-'
     private static readonly UpgradedVersion = '0.2.0'
-    private static readonly ConnectorId = 'capstone-connector'
-    private static readonly DevEnvName = 'capstone-dev'
-    private static readonly DevGraph = 'capstone-graph'
-    private static readonly DevGraphDescription = 'security capstone dev graph'
+    private static readonly ConnectorId = 'acceptance-connector'
+    private static readonly DevEnvName = 'acceptance-dev'
+    private static readonly DevGraph = 'acceptance-graph'
+    private static readonly DevGraphDescription = 'access-control acceptance dev graph'
     private static readonly SecretBytes = 16
     private static readonly SecretEncoding = 'hex'
-    private static readonly RowTitle = 'security capstone row'
-    private static readonly PersonName = 'capstone person'
+    private static readonly RowTitle = 'access-control acceptance row'
+    private static readonly PersonName = 'acceptance person'
     private static readonly SalaryValue = 7654321
-    private static readonly ProjectName = 'capstone shared project'
-    private static readonly EdgeRole = 'capstone-edge-role'
+    private static readonly ProjectName = 'acceptance shared project'
+    private static readonly EdgeRole = 'acceptance-edge-role'
     private static readonly ReadPersons = 'MATCH (n:person) RETURN n.name, n.salary'
     private static readonly ReadPersonNames = 'MATCH (n:person) RETURN n.name'
     private static readonly ReadEdges = 'MATCH (n:assignment) RETURN n.role'
@@ -97,13 +97,13 @@ class SecurityCapstone
     private static readonly DevNeverReady = 'dev environment did not accept a graph within the readiness window'
     private static readonly ReadyTimeoutMs = 120_000
     private static readonly ReadyIntervalMs = 3_000
-    private static readonly BusinessUnitNotNested = 'the stored security model must hold the capstone business unit nested under a root unit (two levels deep)'
+    private static readonly BusinessUnitNotNested = 'the stored security model must hold the acceptance business unit nested under a root unit (two levels deep)'
     private static readonly MemberNotInUnit = 'the stored security model must place the team members in the nested business unit'
     private static readonly NoConceptOverride = 'the security model carries no role override for the deployed concept before the upgrade'
 
     public static async Run(): Promise<void>
     {
-        const C = SecurityCapstone
+        const C = AccessControlAcceptance
         let folder: string | undefined
         let composed: ComposedScenario | undefined
         let built: BuiltSp1App | undefined
@@ -119,7 +119,7 @@ class SecurityCapstone
             {
                 throw new Error(C.MissingEnvironments)
             }
-            built = await CapstoneAppBuilder.Build()
+            built = await AcceptanceAppBuilder.Build()
             const params = built.DeployParams()
             const spec = { Name: EnvironmentSetupLeg.Environment, Template: Template.RuntimePostgres, Type: EnvType.Runtime }
             await composed.Scenario.Run(spec, async (_session, provisioned) =>
@@ -140,7 +140,7 @@ class SecurityCapstone
                 const ungranted = await accounts.Mint(env, handle.EnvironmentId, handle.AppUrl, AccountKind.Ungranted)
                 const catalog = await environments.AdminGetSecurityCatalog(env)
                 const current = await environments.AdminGetSecurityModel(env)
-                await environments.AdminSetSecurityModel(env, RicherFixtureSecurityPlan.Build(current, catalog, {
+                await environments.AdminSetSecurityModel(env, RicherFixtureAccessControlPlan.Build(current, catalog, {
                     Owner: owner.AccountPrincipalId,
                     Reader: reader.PrincipalId,
                     ManualMember: manual.PrincipalId,
@@ -148,15 +148,15 @@ class SecurityCapstone
                 }))
 
                 const stored = await environments.AdminGetSecurityModel(env)
-                const unit = stored?.businessUnits.find(u => u.id === SecurityCapstonePlan.ChildUnitId)
+                const unit = stored?.businessUnits.find(u => u.id === AccessControlAcceptancePlan.ChildUnitId)
                 assert.ok(unit?.parent !== undefined && stored?.businessUnits.some(u => u.id === unit.parent && u.parent === undefined), C.BusinessUnitNotNested)
-                assert.ok([manual, synced].every(m => stored?.users.find(u => u.principalId === m.PrincipalId)?.businessUnitId === SecurityCapstonePlan.ChildUnitId), C.MemberNotInUnit)
+                assert.ok([manual, synced].every(m => stored?.users.find(u => u.principalId === m.PrincipalId)?.businessUnitId === AccessControlAcceptancePlan.ChildUnitId), C.MemberNotInUnit)
 
                 // 3. Synced group membership (simulated IdP directory sync), then the effective team rosters.
-                await new SyncedGroupClient(ownerApi).Inject(env, SecurityCapstonePlan.IdpGroup, [synced.PrincipalId])
-                const manualRoster = await environments.AdminListTeamMembers(env, SecurityCapstonePlan.ManualTeamId)
+                await new SyncedGroupClient(ownerApi).Inject(env, AccessControlAcceptancePlan.IdpGroup, [synced.PrincipalId])
+                const manualRoster = await environments.AdminListTeamMembers(env, AccessControlAcceptancePlan.ManualTeamId)
                 assert.ok(manualRoster.some(m => m.principalId === manual.PrincipalId && m.origin === TeamMemberOrigin.Manual), C.ManualMissing)
-                const syncedRoster = await environments.AdminListTeamMembers(env, SecurityCapstonePlan.SyncedTeamId)
+                const syncedRoster = await environments.AdminListTeamMembers(env, AccessControlAcceptancePlan.SyncedTeamId)
                 assert.ok(syncedRoster.some(m => m.principalId === synced.PrincipalId && m.origin === TeamMemberOrigin.Synced), C.SyncedMissing)
 
                 // 4. Admin CRUD as the owner; team-derived access and RBAC denial for everyone else.
@@ -219,9 +219,9 @@ class SecurityCapstone
     /** The owner sees a person's secured salary; the reader sees the person but not the salary. */
     private static async AssertSecuredField(env: string, ownerData: AppDataClient, readerData: AppDataClient): Promise<void>
     {
-        const C = SecurityCapstone
-        const fields = { [CapstoneAppBuilder.NameField]: C.PersonName, [CapstoneAppBuilder.SalaryField]: C.SalaryValue }
-        await ownerData.Create(env, CapstoneAppBuilder.PersonConcept, fields)
+        const C = AccessControlAcceptance
+        const fields = { [AcceptanceAppBuilder.NameField]: C.PersonName, [AcceptanceAppBuilder.SalaryField]: C.SalaryValue }
+        await ownerData.Create(env, AcceptanceAppBuilder.PersonConcept, fields)
         assert.ok(C.Mentions(await ownerData.Read(env, C.ReadPersons), String(C.SalaryValue)), C.SalaryOwnerBlind)
         assert.ok(C.Mentions(await readerData.Read(env, C.ReadPersonNames), C.PersonName), C.PersonReaderBlind)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadPersons), String(C.SalaryValue), true)), C.SalaryReaderSees)
@@ -230,10 +230,10 @@ class SecurityCapstone
     /** The owner links a person to a project; the reader cannot see the edge (the project endpoint is hidden). Returns the project id. */
     private static async AssertHiddenEdge(env: string, ownerData: AppDataClient, readerData: AppDataClient): Promise<string>
     {
-        const C = SecurityCapstone
-        const personId = await ownerData.Create(env, CapstoneAppBuilder.PersonConcept, { [CapstoneAppBuilder.NameField]: C.PersonName })
-        const projectId = await ownerData.Create(env, CapstoneAppBuilder.ProjectConcept, { [CapstoneAppBuilder.NameField]: C.ProjectName })
-        await ownerData.Create(env, CapstoneAppBuilder.AssignmentConcept, { [CapstoneAppBuilder.FromField]: personId, [CapstoneAppBuilder.ToField]: projectId, [CapstoneAppBuilder.RoleField]: C.EdgeRole })
+        const C = AccessControlAcceptance
+        const personId = await ownerData.Create(env, AcceptanceAppBuilder.PersonConcept, { [AcceptanceAppBuilder.NameField]: C.PersonName })
+        const projectId = await ownerData.Create(env, AcceptanceAppBuilder.ProjectConcept, { [AcceptanceAppBuilder.NameField]: C.ProjectName })
+        await ownerData.Create(env, AcceptanceAppBuilder.AssignmentConcept, { [AcceptanceAppBuilder.FromField]: personId, [AcceptanceAppBuilder.ToField]: projectId, [AcceptanceAppBuilder.RoleField]: C.EdgeRole })
         assert.ok(C.Mentions(await ownerData.Read(env, C.ReadEdges), C.EdgeRole), C.EdgeOwnerBlind)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false)), C.EdgeReaderSees)
         return projectId
@@ -242,15 +242,15 @@ class SecurityCapstone
     /** The reader cannot see the owned project until the owner shares that row; unsharing hides it again. */
     private static async AssertSharing(env: string, ownerData: AppDataClient, readerData: AppDataClient, shares: ShareClient, projectId: string, readerPrincipal: string): Promise<void>
     {
-        const C = SecurityCapstone
+        const C = AccessControlAcceptance
         const subject = { kind: ShareSubjectKind.Principal, id: readerPrincipal }
         assert.ok(C.Mentions(await ownerData.Read(env, C.ReadProjects), C.ProjectName), C.ProjectOwnerBlind)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false)), C.ProjectReaderSeesEarly)
-        await shares.Share(env, CapstoneAppBuilder.ProjectConcept, projectId, subject, [PrivilegeAction.Read])
-        assert.ok((await shares.ListShares(env, CapstoneAppBuilder.ProjectConcept, projectId)).grants.some(g => g.subject.id === readerPrincipal), C.ShareNotListed)
+        await shares.Share(env, AcceptanceAppBuilder.ProjectConcept, projectId, subject, [PrivilegeAction.Read])
+        assert.ok((await shares.ListShares(env, AcceptanceAppBuilder.ProjectConcept, projectId)).grants.some(g => g.subject.id === readerPrincipal), C.ShareNotListed)
         assert.ok(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false), C.ProjectNotShared)
         assert.ok(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false), C.EdgeReaderBlindAfterShare)
-        await shares.Unshare(env, CapstoneAppBuilder.ProjectConcept, projectId, subject)
+        await shares.Unshare(env, AcceptanceAppBuilder.ProjectConcept, projectId, subject)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadProjects), C.ProjectName, false)), C.ProjectStillShared)
         assert.ok(!(await C.Reveals(() => readerData.Read(env, C.ReadEdges), C.EdgeRole, false)), C.EdgeStillVisible)
     }
@@ -260,11 +260,11 @@ class SecurityCapstone
     {
         try
         {
-            return SecurityCapstone.Mentions(await read(), marker)
+            return AccessControlAcceptance.Mentions(await read(), marker)
         }
         catch (error)
         {
-            const nonexistent = nonexistentField && error instanceof Error && SecurityCapstone.NonexistentPattern.test(error.message)
+            const nonexistent = nonexistentField && error instanceof Error && AccessControlAcceptance.NonexistentPattern.test(error.message)
             if (error instanceof AppDataDeniedError || nonexistent)
             {
                 return false
@@ -281,7 +281,7 @@ class SecurityCapstone
     /** Retries a call that fails while the dev environment is still provisioning, until the readiness window closes; the last error is kept. */
     private static async RetryUntilReady(call: () => Promise<void>): Promise<void>
     {
-        const C = SecurityCapstone
+        const C = AccessControlAcceptance
         const deadline = Date.now() + C.ReadyTimeoutMs
         let last: unknown
         while (Date.now() < deadline)
@@ -315,16 +315,16 @@ class SecurityCapstone
 
     private static Fields(): Record<string, unknown>
     {
-        return { [Sp1AppBuilder.TitleField]: SecurityCapstone.RowTitle, [Sp1AppBuilder.PriorityField]: 1, [Sp1AppBuilder.DoneField]: false }
+        return { [Sp1AppBuilder.TitleField]: AccessControlAcceptance.RowTitle, [Sp1AppBuilder.PriorityField]: 1, [Sp1AppBuilder.DoneField]: false }
     }
 
     private static Holds(data: { rows: unknown[][] }): boolean
     {
-        return JSON.stringify(data.rows).includes(SecurityCapstone.RowTitle)
+        return JSON.stringify(data.rows).includes(AccessControlAcceptance.RowTitle)
     }
 }
 
-test(SecurityCapstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: SecurityCapstone.TimeoutMs }, async () =>
+test(AccessControlAcceptance.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: AccessControlAcceptance.TimeoutMs }, async () =>
 {
-    await SecurityCapstone.Run()
+    await AccessControlAcceptance.Run()
 })

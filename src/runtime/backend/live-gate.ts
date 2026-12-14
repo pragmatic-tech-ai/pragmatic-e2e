@@ -1,15 +1,15 @@
 import { BackendKind, BackendSelector } from './backend-select.js'
 
 /**
- * The gate for live capstones (they need a running kind stack and a Plexus checkout). A normal `npm test` has none of
- * these set, so the capstone skips; the controller opts in on the hive with all three.
+ * The gate for live acceptance (they need a running kind stack and a Plexus checkout). A normal `npm test` has none of
+ * these set, so the acceptance skips; the controller opts in on the hive with all three.
  */
 export class LiveGate
 {
     public static readonly LiveVar = 'E2E_LIVE'
     public static readonly PlexusRepoVar = 'PRAGMATIC_PLEXUS_REPO'
     private static readonly LiveOn = '1'
-    private static readonly NotLive = 'live kind capstone skipped: set E2E_LIVE=1, E2E_BACKEND=kind and PRAGMATIC_PLEXUS_REPO (the Plexus checkout) to run it'
+    private static readonly NotLive = 'live kind acceptance skipped: set E2E_LIVE=1, E2E_BACKEND=kind and PRAGMATIC_PLEXUS_REPO (the Plexus checkout) to run it'
     private static readonly Blank = ''
 
     /** A `test` skip reason, or false when the run is opted into the live kind backend. */

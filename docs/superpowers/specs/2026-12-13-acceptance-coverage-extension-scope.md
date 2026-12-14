@@ -1,26 +1,26 @@
-# Capstone-Coverage Extension — Scope
+# Acceptance-Coverage Extension — Scope
 
 **Status:** scope only. Design + plan + build follow owner approval. This document
-names what the two-runtime harness must grow to reinstate the three capstone
+names what the two-runtime harness must grow to reinstate the three acceptance
 journeys that are currently parked as honest `test.skip`s.
 
-**Goal:** reinstate `sp0`, `sp1`, and `security` capstones as two-runtime journeys
+**Goal:** reinstate `sp0`, `sp1`, and `security` acceptance as two-runtime journeys
 (server runtime for backend assertions, client runtime for the authoring/app drive),
 with no in-process console composition and no tenant-plane.
 
-## Why the capstones are parked
+## Why the acceptance are parked
 
-During the migration all three capstones became named-skips, not because their
+During the migration all three acceptance became named-skips, not because their
 assertions are unmigratable in principle, but because every one of them drives a
 **deployed application** inside a provisioned environment — and the harness
-deliberately exposes only console/platform surfaces. Concretely, each capstone's
+deliberately exposes only console/platform surfaces. Concretely, each acceptance's
 journey needs one or more capabilities the harness does not yet provide:
 
-| Capstone | What it exercises | Capability it needs |
+| Acceptance | What it exercises | Capability it needs |
 |----------|-------------------|---------------------|
 | `sp0` | a remote app deploys to a runtime env; a browser renders a live env value | app-deploy into the env; the env's **app URL / runtime endpoint**; owner auth |
 | `sp1` | generate a per-concept CRUD app; configure roles live; admin CRUD + reader RBAC denial | the above **plus** a per-concept **security-model config** route and an **app-data CRUD** route |
-| `security` | tier-1 security capstone (HR, projects, edges, CRM connectors, upgrade, dev-env) over the admin wire + data clients | the above, exercised across many concepts/teams, plus **security-change admin** |
+| `security` | tier-1 access-control acceptance (HR, projects, edges, CRM connectors, upgrade, dev-env) over the admin wire + data clients | the above, exercised across many concepts/teams, plus **security-change admin** |
 
 Today `EnvironmentHandle` carries only `ConsoleUrl` / `RealmIssuer` /
 `PlatformAddress`. `ICredentialMinter` mints console/realm credentials, not an
@@ -70,9 +70,9 @@ security-model route, and no app-data route anywhere in `src/runtime/*`.
 - **Client runtime** (`src/runtime/client/*`): drive the authoring + deploy journey
   (gap 3b) and the browser proof against the app endpoint from gap 1.
 - **Scenario**: `Run` already composes provision → client drive → teardown; the
-  capstones slot in as `body` callbacks once the handle/minter carry the new fields.
+  acceptance slot in as `body` callbacks once the handle/minter carry the new fields.
 
-## Per-capstone reinstatement
+## Per-acceptance reinstatement
 
 - **sp0**: needs gaps 1–3 only (deploy + app endpoint + owner token + browser render).
   The cheapest to reinstate; a good first slice that proves the app-endpoint path.
@@ -93,6 +93,6 @@ security-model route, and no app-data route anywhere in `src/runtime/*`.
 
 ## Not changed by this document
 
-The migrated suites, the generation cutover, and the parked capstones' current
+The migrated suites, the generation cutover, and the parked acceptance' current
 `test.skip`s stay exactly as they are until a plan is approved. Reinstating a
-capstone is gated on the corresponding gaps closing.
+acceptance is gated on the corresponding gaps closing.

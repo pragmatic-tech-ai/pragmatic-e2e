@@ -12,22 +12,22 @@ import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runne
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
 
 /**
- * SP0 capstone: a remote app deploys to a runtime environment and a browser renders a live environment value.
+ * SP0 acceptance: a remote app deploys to a runtime environment and a browser renders a live environment value.
  *
  * Live (kind) only: it provisions an environment through the server runtime, has Plexus author + publish + deploy the
  * hello app to it (deploy path a), then a signed-in browser reads the served app and asserts the value the environment
  * serves. Gated by `LiveGate` (E2E_LIVE=1, E2E_BACKEND=kind, PRAGMATIC_PLEXUS_REPO); skipped everywhere else.
  */
-class Sp0Capstone
+class Sp0Acceptance
 {
-    public static readonly Title = 'SP0 capstone: a remote app deploys to a runtime environment and a browser renders a live environment value'
+    public static readonly Title = 'SP0 acceptance: a remote app deploys to a runtime environment and a browser renders a live environment value'
     public static readonly AppId = 'hello-app'
     public static readonly ExpectedValue = 'hello from the tenant'
     public static readonly EvidencePrefix = 'sp0-evidence-'
 
     public static async Run(): Promise<void>
     {
-        const C = Sp0Capstone
+        const C = Sp0Acceptance
         let folder: string | undefined
         let composed: ComposedScenario | undefined
         try
@@ -55,7 +55,7 @@ class Sp0Capstone
     }
 }
 
-test(Sp0Capstone.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: 30 * 60_000 }, async () =>
+test(Sp0Acceptance.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: 30 * 60_000 }, async () =>
 {
-    await Sp0Capstone.Run()
+    await Sp0Acceptance.Run()
 })

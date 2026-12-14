@@ -1,11 +1,11 @@
 import type { SecurityCatalogDto, SecurityModelDto } from '@pragmatic-tech-ai/pragmatic-protocol'
 import { AccessLevel, BaseRole, PrivilegeAction } from '@pragmatic-tech-ai/pragmatic-identity'
 import { RuntimeReaderSecurity } from '../../../repos/pragmatic-platform-admin/src/runtime-reader-security.js'
-import { CapstoneAppBuilder } from './capstone-app-builder.js'
-import { SecurityCapstonePlan, type SecurityCapstonePrincipals } from './security-capstone-plan.js'
+import { AcceptanceAppBuilder } from './acceptance-app-builder.js'
+import { AccessControlAcceptancePlan, type AccessControlAcceptancePrincipals } from './access-control-acceptance-plan.js'
 
 /**
- * Extends the tier-1 security capstone model to the richer fixture:
+ * Extends the tier-1 access-control acceptance model to the richer fixture:
  *  - the reader reads `task` and `person` organization-wide (via `RuntimeReaderSecurity.Secured`), but holds only
  *    USER-depth read on the owned `project`, so a project row is invisible to the reader until it is shared;
  *  - the secured `person.salary` is released only to the owner, by assigning the `Compensation` field profile to the owner
@@ -13,17 +13,17 @@ import { SecurityCapstonePlan, type SecurityCapstonePrincipals } from './securit
  *  - the `assignment` edge concept takes no privileges: it is visible only when both endpoints are, so it stays hidden from
  *    the reader while the project is unshared (no securing mechanism is invented for it).
  */
-export class RicherFixtureSecurityPlan
+export class RicherFixtureAccessControlPlan
 {
     private static readonly MissingSecuredField = 'the environment security catalog declares no secured field: '
     private static readonly MissingProfile = 'the environment security catalog has no profile granting read on: '
     private static readonly MissingConcept = 'the deployed concept is absent from the environment security catalog: '
     private static readonly FieldSeparator = '.'
 
-    public static Build(current: SecurityModelDto | undefined, catalog: SecurityCatalogDto, who: SecurityCapstonePrincipals): SecurityModelDto
+    public static Build(current: SecurityModelDto | undefined, catalog: SecurityCatalogDto, who: AccessControlAcceptancePrincipals): SecurityModelDto
     {
-        const C = RicherFixtureSecurityPlan
-        const B = CapstoneAppBuilder
+        const C = RicherFixtureAccessControlPlan
+        const B = AcceptanceAppBuilder
         const field = B.PersonConcept + C.FieldSeparator + B.SalaryField
         if (!catalog.securedFields.some(f => f.concept === B.PersonConcept && f.field === B.SalaryField))
         {
@@ -40,7 +40,7 @@ export class RicherFixtureSecurityPlan
             throw new Error(C.MissingConcept + missing.join(', '))
         }
         const [task, person, project] = resolved as [string, string, string]
-        const base = SecurityCapstonePlan.Build(current, catalog, B.TaskConcept, who)
+        const base = AccessControlAcceptancePlan.Build(current, catalog, B.TaskConcept, who)
         // Secured replaces every Reader/read override, so the organization-wide ones are re-stated here (task + person only).
         const widened = RuntimeReaderSecurity.Secured(base, who.Owner, [who.Reader], [task, person])
         return {

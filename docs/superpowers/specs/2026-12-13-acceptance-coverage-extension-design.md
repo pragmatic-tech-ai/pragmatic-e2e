@@ -1,21 +1,21 @@
-# Capstone-Coverage Extension — Design
+# Acceptance-Coverage Extension — Design
 
 **Status:** design, pending owner approval. Supersedes the scope note
-`2026-12-13-capstone-coverage-extension-scope.md`. Corrected 2026-12-13 after a
+`2026-12-13-acceptance-coverage-extension-scope.md`. Corrected 2026-12-13 after a
 builder-check against the code (findings folded in below). Plan + build follow
 approval.
 
-**Goal:** reinstate the `sp0`, `sp1` and `security` capstones as two-runtime
+**Goal:** reinstate the `sp0`, `sp1` and `security` acceptance as two-runtime
 journeys — server runtime for backend/admin assertions, client runtime for the
 authoring/app drive — with no in-process console composition and no
 `pragmatic-tenant-plane`.
 
 ## Why / intent
 
-The migration parked all three capstones as honest `test.skip`s because each
+The migration parked all three acceptance as honest `test.skip`s because each
 drives a **deployed application** inside a provisioned environment. This extension
 grows the harness's public, black-box surface just enough to drive — and assert
-against — a real app the capstone deployed. The capstones are the only coverage
+against — a real app the acceptance deployed. The acceptance are the only coverage
 of the full **author → deploy → serve → secure → CRUD** loop.
 
 ## Recon that grounds this design (done 2026-12-13, builder-check verified)
@@ -26,7 +26,7 @@ of the full **author → deploy → serve → secure → CRUD** loop.
   `AdminSetSecurityModel`, `AdminGetSecurityCatalog` — real tenant-API routes,
   already exercised by `LoopOrchestrator.SecureRuntime` / `Provision`. So "security-
   model config" and "account creation" are **not new routes** — the work is wiring
-  them into the capstone scenario. This makes sp0/sp1 materially smaller than the
+  them into the acceptance scenario. This makes sp0/sp1 materially smaller than the
   original scope implied.
 - **The per-env runtime endpoint is reachable, but via a runtime side-effect, not
   a static address.** `PortForwardLoopReach.Open(env)`
@@ -51,7 +51,7 @@ of the full **author → deploy → serve → secure → CRUD** loop.
 - **Gap 3 — app deploy: BOTH paths.** (a) author-via-Plexus (client runtime drives
   Plexus author → publish → deploy, the real authoring loop) and (b) a deploy API
   (server runtime). `ILoopGraphs.Promote(sourceEnv, graph, targetEnv)` (already in
-  the live-loop) is a third, dev→runtime promotion path the `security` capstone's
+  the live-loop) is a third, dev→runtime promotion path the `security` acceptance's
   dev-env/upgrade steps use; it counts under (b).
 - **Security scope: FULL tier-1 breadth (option B)** — see the coverage caveat and
   the one open decision below.
@@ -62,7 +62,7 @@ of the full **author → deploy → serve → secure → CRUD** loop.
   really-deployed app; both deploy seams; everything black-box.
 - **Non-goals:** no in-process console/engine composition; no new `tenant-plane`
   dependency; no change to the migrated suites or the generation cutover.
-- **Anti-goals:** a capstone that "passes" by asserting against harness-fabricated
+- **Anti-goals:** a acceptance that "passes" by asserting against harness-fabricated
   state; a harness route no real product endpoint backs (fail rule below).
 
 ## Constraints
@@ -78,23 +78,23 @@ of the full **author → deploy → serve → secure → CRUD** loop.
 ## The capabilities (and where each lands — corrected)
 
 1. **Runtime app endpoint** → provisioned, not static. On the `ServerRuntimeProvisioner`
-   path (the one the capstones use — it `Create`s the env, so a namespace exists to
+   path (the one the acceptance use — it `Create`s the env, so a namespace exists to
    forward to), `Provision` opens `PortForwardLoopReach` and puts the resulting app
    URL + runtime-WS (from the reach origin + `environmentId`) on `EnvironmentHandle`;
    `Teardown` `Close`s it. Needs `kubeContext` + `environmentId` threaded through
    (neither is on `KindStackDescriptor`/`Mint` today — the real wiring). The bare
-   `KindStackBackend.Provision` default-"e2e" path is not the capstone path.
+   `KindStackBackend.Provision` default-"e2e" path is not the acceptance path.
 2. **Env access token** → clarified: a per-env **account** (`AdminCreateAccount` +
    login at the env server's `/auth/login`), not a tenant-owner bearer. `Mint`
    yields the account's token/password as a file path. Reader + ungranted secondary
    accounts (for RBAC denial) come the same way — `LoopOrchestrator.Provision`
    already creates them.
 3. **App deploy** → (a) client-runtime Plexus authoring journey; (b) server-runtime
-   deploy/`Promote`. The `sp1`/`hello` app builders under `src/e2e/capstones/`
+   deploy/`Promote`. The `sp1`/`hello` app builders under `src/e2e/acceptance/`
    already produce bundles; the plan confirms which route consumes them.
 4. **Security-model config + roles** → **reuse** `ILoopEnvironments.AdminSetSecurityModel`
    / `AdminGrantRole` / `AdminGetSecurityModel` / `AdminGetSecurityCatalog` (exist;
-   used by `SecureRuntime`). Work = expose to the capstone scenario, not a new client.
+   used by `SecureRuntime`). Work = expose to the acceptance scenario, not a new client.
 5. **App-data CRUD** → admin CRUD + reader path over the runtime, grounded in the
    live-loop's existing runtime data path; the plan pins HTTP vs the existing
    `ws-channel-client`/`agentic-client` WS surface.
@@ -121,15 +121,15 @@ harness stands. So "full breadth" needs a call:
 
 - **Backend seam** (`src/runtime/backend/*`): thread `kubeContext` + `environmentId`
   through so the provisioner can open the reach and build the app/WS URLs; the standing
-  backend needs its own app-URL env var (or the capstones are kind-only — plan decides).
+  backend needs its own app-URL env var (or the acceptance are kind-only — plan decides).
 - **Server runtime** (`src/runtime/server/*`): expose the existing `ILoopEnvironments`
-  admin/security/account methods + a runtime data-CRUD surface to the capstone scenario;
+  admin/security/account methods + a runtime data-CRUD surface to the acceptance scenario;
   deploy-API/`Promote` client for gap 3b.
 - **Client runtime** (`src/runtime/client/*`): new Plexus legs for author → publish →
   deploy (gap 3a) and a served-app browser proof (reusing the live-loop sign-in);
   today the client runtime exposes only `LaunchAgainst` + the `IPlexusSurface`/leg
   seam, so these are new legs — the plan specs them.
-- **Scenario**: `Run` composes provision → client-drive → teardown; capstones slot in
+- **Scenario**: `Run` composes provision → client-drive → teardown; acceptance slot in
   as `body` callbacks once the handle/minter carry the app endpoint + account token.
   Teardown closes the port-forward and deletes created accounts as well as the env.
 
@@ -152,5 +152,5 @@ harness stands. So "full breadth" needs a call:
 
 ## Not changed by this document
 
-The migrated suites, the generation cutover, and the parked capstones' `test.skip`s
+The migrated suites, the generation cutover, and the parked acceptance' `test.skip`s
 stay as they are until the plan is approved and each gap closes.
