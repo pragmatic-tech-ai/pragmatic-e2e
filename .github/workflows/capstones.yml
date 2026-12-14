@@ -54,10 +54,17 @@ jobs:
       - name: Capstones (report-only; inside the staff-hive standdown window)
         id: capstones
         continue-on-error: true
+        # The live-loop stack is a singleton on the host: fixed container name
+        # (pragmatic-e2e-postgres), fixed ports (55434, 7000-7004) and one default
+        # stack folder. `node --test` runs test FILES concurrently by default, so
+        # passing several specs at once provisions several stacks at once -- they
+        # race on that shared state and corrupt each other's console-Postgres
+        # credentials (28P01 on the control-plane). Run the specs ONE AT A TIME;
+        # each scenario provisions and tears its stack down before the next starts.
         run: |
           mkdir -p capstone-runs
           PRAGMATIC_ALLOW_STAFF_HIVE_STANDDOWN=1 bash .github/scripts/hosted-window.sh around -- \
-            npx tsx --test $CAPSTONE_SPECS 2>&1 | tee capstone-runs/capstones.log
+            bash -c 'rc=0; for spec in "$@"; do echo "=== capstone: $spec ==="; npx tsx --test "$spec" || rc=1; done; exit $rc' _ $CAPSTONE_SPECS 2>&1 | tee capstone-runs/capstones.log
       - name: Verify staff hive (restores if still stood down)
         if: always()
         run: bash .github/scripts/hosted-window.sh restore-if-needed && bash .github/scripts/hosted-window.sh verify
