@@ -450,6 +450,10 @@ export class LiveLoopStack
         this.HoldSecret(operatorPassword)
         const operatorPasswordFile = join(N.StackDir, L.OperatorPasswordFileName)
         writeFileSync(operatorPasswordFile, operatorPassword, { encoding: L.Utf8, mode: L.OwnerOnlyMode })
+        // A run that crashed during Up (before the descriptor was written) leaves this stack's own throwaway
+        // Postgres container bound to its port, which RequireFreePorts would then reject. Clear our own container
+        // first (best-effort, by its exact name) so a leftover from a crashed prior run self-heals.
+        await this.RemoveSupport()
         await this.RequireFreePorts()
         // The host agent's identity is enrolled with ONE platform database: a state directory of an earlier run would be refused.
         L.ClearHostState(process.env)
