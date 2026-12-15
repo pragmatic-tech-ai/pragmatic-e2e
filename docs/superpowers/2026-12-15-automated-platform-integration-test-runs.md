@@ -71,7 +71,8 @@ Each run declares its mode; both live under the e2e tenant.
   is the fast, unattended default.
 - **`ephemeral`** — **create a fresh environment within the e2e tenant**, run, then
   tear it down. This is a `tenant.environment` operation *inside the existing hive*
-  — crucially **not** a new kind hive through the host agent.
+  — crucially **not** a new kind hive through the host agent. It may optionally be
+  seeded from a **replica base** (§4.5).
   - **Fully autonomous (decided):** environment bring-up/teardown is a supervised
     AutomationGate action *in general*, but the test agent identity runs with its
     **AutomationGate ceiling set to `autonomous` within the e2e tenant** (§8.4), so
@@ -96,6 +97,46 @@ directly.
 - Before any run, the runner resolves the profile and **refuses** unless the target
   tenant is on an explicit allowlist and is not the staff tenant/context. The guard
   is fail-closed: an unrecognised or unresolved target aborts the run.
+- Staff may **never** be a run **target**. It may be a **read-only replica source**
+  only, under the separate narrowly-scoped credential described in §4.5.
+
+### 4.5 Replica environments (seed from an existing environment)
+
+An `ephemeral` run may take an optional **replica base** — an existing environment to
+clone from, addressed as `<tenant-or-realm>/<environment>`:
+
+```
+e2e run plexus-data-connection --mode ephemeral \
+    --replica-base pragmatic-001/dev-environment
+```
+
+The run provisions a fresh environment in the e2e tenant, replicates the base into
+it, runs, then tears it down.
+
+**Replication is pure-API — the source is touched with reads only:**
+
+- **Config / structure:** recreate the base's solutions / projects / models in the
+  target over the running API (`SolutionProtocol` + package creation). Nothing
+  pre-built clones an environment today; this is new. (Fidelity detail for the plan:
+  recreate-via-API vs. copying the base's compiled package artifacts from blob
+  storage — pinned in the implementation plan.)
+- **Graph data:** page the base's graph with `GraphCypherSource` reads
+  (`cypher/query`, `MATCH (n) RETURN n` per model) and **replay** them as
+  `CREATE` / `MERGE` into the target via `CypherProtocol.Execute` (`cypher/execute`,
+  per `modelId`). This needs a new **write-side Cypher transport** — today's
+  `ICypherTransport` wires reads only; the client already exposes `CypherExecute`.
+- We deliberately **reject the storage-level LMDB copy**: it needs the source's
+  ownership lease and cannot guarantee a zero-write, live source. Pure-API keeps the
+  source provably read-only.
+
+**Staff as a read-only base — the one safety decision.** A base's realm id equals its
+environment id, so reading `pragmatic-001/dev-environment` is a **cross-realm read
+into the staff realm**. This must **not** come bundled with the test agent's
+e2e-tenant autonomy. Replica-from-staff uses a **separate, narrowly-scoped,
+read-only credential** — an `Inspect`-scoped token for the *source* environment,
+provisioned as a deliberate grant. Net effect: staff data can seed a local test
+replica, but staff is **never written**, and staff read-access stays a conscious,
+minimal, auditable grant rather than a side effect of the agent's autonomy.
 
 ## 5. Journey 1 — view graph data (grounded)
 
@@ -268,6 +309,17 @@ secret.
    AutomationGate ceiling scoped to the e2e tenant; no env pool required. ✅ (§4.2, §8.4)
 4. **Multi-user impersonation** — the test agent can **act as several test users**;
    this is a new, test-only, bounded platform capability (§8.2). ✅ (new requirement)
+5. **Replica environments** — an `ephemeral` run can be seeded from an existing
+   environment (incl. `pragmatic-001/dev-environment`) via pure-API replication, with
+   the source strictly read-only (§4.5). ✅ (new requirement)
+
+### Still needs Eugene
+
+- **Staff-as-read-only-source credential:** confirm the model in §4.5 — replica-from-staff
+  reads via a separate, deliberately-provisioned `Inspect`-scoped read-only credential
+  for the source environment, kept distinct from the test agent's e2e-tenant autonomy.
+  (This is also an acknowledgement that staff *data* will be copied into a local test
+  environment.)
 
 ## 11. Phasing
 
@@ -279,5 +331,6 @@ secret.
   control surface + `result.json`; journey 1 (view graph data) in `attach` mode;
   Loki sink on the hive.
 - **v2:** impersonation live → multi-user journeys; `ephemeral` mode (fully
-  autonomous); more journeys (IdP login, solution/project create, env lifecycle).
+  autonomous); **replica environments** (write-side Cypher transport + config
+  replication, §4.5); more journeys (IdP login, solution/project create, env lifecycle).
 - **v3:** OTLP traces into SigNoz/Tempo for cross-service correlation.
