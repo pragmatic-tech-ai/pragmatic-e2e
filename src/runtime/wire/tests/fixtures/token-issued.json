@@ -1,1 +1,0 @@
-{ "tokenRef": "tok-1", "token": "test-token-value", "principalId": "p-e2e", "scopes": ["graph.read"], "expiresAt": null }

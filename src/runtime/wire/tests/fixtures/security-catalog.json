@@ -1,9 +1,0 @@
-{
-  "roles": [
-    { "name": "Admin", "kind": "base", "defaults": [{ "action": "read", "concept": "Order", "level": "organization" }] },
-    { "name": "Manager", "kind": "package", "package": "contoso-model", "defaults": [] }
-  ],
-  "concepts": [{ "name": "Order", "package": "contoso-model", "owned": true }],
-  "securedFields": [{ "concept": "Order", "field": "total" }],
-  "profiles": [{ "name": "Finance", "package": "contoso-model", "defaults": [{ "concept": "Order", "field": "total", "read": true, "update": false, "create": false }] }]
-}

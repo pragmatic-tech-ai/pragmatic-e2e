@@ -1,9 +1,0 @@
-{
-  "businessUnits": [{ "id": "bu-root", "name": "Root" }, { "id": "bu-eu", "name": "EU", "parent": "bu-root" }],
-  "users": [{ "principalId": "p-1", "businessUnitId": "bu-eu" }],
-  "teams": [{ "id": "t-1", "name": "Sales", "businessUnitId": "bu-eu", "idpGroups": ["sales"], "manualMembers": ["p-1"] }],
-  "roleAssignments": [{ "role": "Manager", "principalIds": ["p-1"], "teamIds": ["t-1"] }],
-  "profileAssignments": [{ "profile": "Finance", "principalIds": ["p-1"], "teamIds": [] }],
-  "roleOverrides": [{ "role": "Manager", "concept": "Order", "action": "read", "level": "business-unit" }],
-  "profileOverrides": [{ "profile": "Finance", "concept": "Order", "field": "total", "read": true, "update": false, "create": false }]
-}
