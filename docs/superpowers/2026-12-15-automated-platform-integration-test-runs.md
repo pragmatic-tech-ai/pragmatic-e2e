@@ -313,13 +313,13 @@ secret.
    environment (incl. `pragmatic-001/dev-environment`) via pure-API replication, with
    the source strictly read-only (§4.5). ✅ (new requirement)
 
-### Still needs Eugene
+6. **Staff-as-read-only-source credential** — confirmed (Eugene, 2026-12-15):
+   replica-from-staff reads via a separate, deliberately-provisioned `Inspect`-scoped
+   read-only credential for the source environment, kept distinct from the test
+   agent's e2e-tenant autonomy; staff is never a target and never written. ✅
 
-- **Staff-as-read-only-source credential:** confirm the model in §4.5 — replica-from-staff
-  reads via a separate, deliberately-provisioned `Inspect`-scoped read-only credential
-  for the source environment, kept distinct from the test agent's e2e-tenant autonomy.
-  (This is also an acknowledgement that staff *data* will be copied into a local test
-  environment.)
+All design decisions are resolved. Implementation plan:
+`2026-12-15-automated-platform-integration-test-runs-plan.md`.
 
 ## 11. Phasing
 
