@@ -29,13 +29,14 @@ describe('Cli', () =>
         assert.ok(lines.some((l) => l.includes(id!)));
     });
 
-    it('rejects unknown suites and stubs status/stop', async () =>
+    it('rejects unknown suites and unknown run ids', async () =>
     {
         const out: string[] = [];
         const cli = new Cli((l) => out.push(l), mkdtempSync(join(tmpdir(), 'e2e-cli-')));
         assert.equal(await cli.Execute(['run', 'nope']), 2);
         assert.equal(await cli.Execute(['status', 'x']), 2);
-        assert.ok(out.some((l) => l.includes('not yet implemented')));
+        assert.equal(await cli.Execute(['stop', '20260101-000000-abcd']), 2);
+        assert.ok(out.some((l) => l.includes('unknown run')));
     });
 
     it('refuses staff and unknown targets before running; writes an error result.json', async () =>

@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { SuiteRunner } from '../runner/suite-runner.js';
 import { RunDirectory } from '../runs/run-directory.js';
 import { RunStatus } from '../runs/result.js';
+import { ControlOutcome, RunControl } from '../runs/run-control.js';
 import { SuiteRegistry } from '../suites/suite-registry.js';
 import { StaffGuard } from '../targets/staff-guard.js';
 import { TargetProfiles } from '../targets/target-profiles.js';
@@ -12,7 +13,6 @@ export class Cli
     public static readonly RunsRoot = 'runs';
     private static readonly RefusedExit = 3;
     private static readonly TargetFlag = '--target';
-    private static readonly NotImplemented = 'not yet implemented';
     private static readonly Usage = 'usage: e2e run <suite> [--target <profile>] | e2e status <run-id> | e2e stop <run-id>';
 
     public constructor(
@@ -32,9 +32,9 @@ export class Cli
             case 'run':
                 return this.Run(arg, Cli.TargetArg(rest));
             case 'status':
+                return this.Status(arg);
             case 'stop':
-                this.out(`e2e ${command}: ${Cli.NotImplemented}`);
-                return 2;
+                return this.Stop(arg);
             default:
                 this.out(Cli.Usage);
                 return 2;
@@ -74,6 +74,40 @@ export class Cli
         this.out(`result: ${join(dir.Path, RunDirectory.ResultFile)}`);
         this.out(`status: ${result.status}`);
         return result.status === RunStatus.Passed ? 0 : 1;
+    }
+
+    private Status(runId: string | undefined): number
+    {
+        const report = new RunControl(this.runsRoot).Status(runId ?? '');
+        switch (report.outcome)
+        {
+            case ControlOutcome.Finished:
+                this.out(JSON.stringify(report.result, null, 2));
+                return 0;
+            case ControlOutcome.Running:
+                this.out('running');
+                return 0;
+            default:
+                this.out(`unknown run '${runId ?? ''}'`);
+                return 2;
+        }
+    }
+
+    private Stop(runId: string | undefined): number
+    {
+        const outcome = new RunControl(this.runsRoot).RequestStop(runId ?? '');
+        switch (outcome)
+        {
+            case ControlOutcome.StopRequested:
+                this.out(`stop requested for ${runId}`);
+                return 0;
+            case ControlOutcome.Finished:
+                this.out(`run ${runId} already finished; nothing to stop`);
+                return 0;
+            default:
+                this.out(`unknown run '${runId ?? ''}'`);
+                return 2;
+        }
     }
 
     private Refused(dir: RunDirectory, runner: SuiteRunner, reason: string): number
