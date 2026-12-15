@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BackendEnvironment } from '../backend/backend-provider.js'
-import { CompositionSeams, KindScenarioComposition } from '../backend/kind-scenario-composition.js'
+import { AcceptanceComposition, CompositionSeams } from '../backend/acceptance-composition.js'
 import { KindStackBackend, type IKindStack } from '../backend/kind-stack-backend.js'
 import { PlexusLegRunnerOptions } from '../client/plexus-leg-runner.js'
 import { Evidence, EvidenceFilter } from '../../journey/evidence.js'
@@ -118,7 +118,7 @@ describe('kind scenario composition', () =>
         const envs = new FakeEnvs()
         try
         {
-            const composed = KindScenarioComposition.Build(files.Stack(), new FakeReach(), new FakeLauncher(), new CompositionSeams(envs, new FakeLogin(), { Log: () => {} }))
+            const composed = AcceptanceComposition.Build(files.Stack(), new FakeReach(), new FakeLauncher(), new CompositionSeams(envs, new FakeLogin(), { Log: () => {} }))
             const provisioned = await composed.Provisioner.Provision(T.Spec)
             assert.equal(provisioned.Handle.AppUrl, T.Origin)
             assert.equal(provisioned.Handle.EnvironmentId, T.EnvId)
@@ -197,10 +197,12 @@ describe('live gate', () =>
 {
     it('test_live_gate_skips_unless_all_three_are_set', () =>
     {
-        assert.notEqual(LiveGate.SkipUnlessKind({}), false)
-        assert.notEqual(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', E2E_BACKEND: 'kind' }), false)
-        assert.notEqual(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
-        assert.equal(LiveGate.SkipUnlessKind({ E2E_LIVE: '1', E2E_BACKEND: 'kind', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
+        assert.notEqual(LiveGate.SkipUnlessLive({}), false)
+        assert.notEqual(LiveGate.SkipUnlessLive({ E2E_LIVE: '1', E2E_BACKEND: 'kind' }), false)
+        assert.notEqual(LiveGate.SkipUnlessLive({ E2E_LIVE: '1', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
+        assert.notEqual(LiveGate.SkipUnlessLive({ E2E_LIVE: '1', E2E_BACKEND: 'bogus', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
+        assert.equal(LiveGate.SkipUnlessLive({ E2E_LIVE: '1', E2E_BACKEND: 'kind', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
+        assert.equal(LiveGate.SkipUnlessLive({ E2E_LIVE: '1', E2E_BACKEND: 'standing', PRAGMATIC_PLEXUS_REPO: '/p' }), false)
     })
 })
 
@@ -215,7 +217,7 @@ describe('compose failure', () =>
             ReadDescriptor: async () => ({ platformAddress: T.Edge, tenantPlaneOrigin: T.ConsoleUrl, ownerEmail: 'o@x.test', ownerPasswordFile: join(tmpdir(), 'no-such-dir-xyz', 'pw'), kubeContext: 'ctx', idpCaFile: '/ca', realmIssuer: T.Issuer }),
         }
         const options = new PlexusLegRunnerOptions('/plexus', new RecordingExecutor(), new Evidence(tmpdir(), new EvidenceFilter([], [])))
-        await assert.rejects(KindScenarioComposition.Compose(new KindStackBackend(stack), options), /ENOENT/)
+        await assert.rejects(AcceptanceComposition.Compose(new KindStackBackend(stack), process.env, options), /ENOENT/)
         assert.deepEqual(calls, ['up', 'down'])
     })
 })

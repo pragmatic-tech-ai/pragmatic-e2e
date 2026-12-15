@@ -9,8 +9,8 @@ import { PrivilegeAction } from '@pragmatic-tech-ai/pragmatic-identity'
 import { Evidence, EvidenceFilter } from '../../../journey/evidence.js'
 import { EnvironmentSetupLeg } from '../../../journey/legs/environment-setup-leg.js'
 import { NodeProcessRunner } from '../../../journey/live/process-runner.js'
-import { KindScenarioComposition, type ComposedScenario } from '../../../runtime/backend/kind-scenario-composition.js'
-import { KindStackBackend } from '../../../runtime/backend/kind-stack-backend.js'
+import { AcceptanceComposition, type ComposedScenario } from '../../../runtime/backend/acceptance-composition.js'
+import { BackendSelector } from '../../../runtime/backend/backend-select.js'
 import { LiveGate } from '../../../runtime/backend/live-gate.js'
 import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runner.js'
 import { AccountKind } from '../../../runtime/server/account-minter.js'
@@ -111,7 +111,7 @@ class AccessControlAcceptance
         {
             folder = mkdtempSync(join(tmpdir(), C.EvidencePrefix))
             const plexus = new PlexusLegRunnerOptions(process.env[LiveGate.PlexusRepoVar] ?? '', new NodeProcessRunner(), new Evidence(folder, new EvidenceFilter([], [])))
-            composed = await KindScenarioComposition.Compose(new KindStackBackend(), plexus)
+            composed = await AcceptanceComposition.Compose(BackendSelector.SelectBackend(process.env), process.env, plexus)
             const environments = composed.Environments
             const accounts = composed.Accounts
             const ownerApi = composed.Owner
@@ -324,7 +324,7 @@ class AccessControlAcceptance
     }
 }
 
-test(AccessControlAcceptance.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: AccessControlAcceptance.TimeoutMs }, async () =>
+test(AccessControlAcceptance.Title, { skip: LiveGate.SkipUnlessLive(process.env), timeout: AccessControlAcceptance.TimeoutMs }, async () =>
 {
     await AccessControlAcceptance.Run()
 })

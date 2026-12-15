@@ -6,8 +6,9 @@ import { LazyOwnerApi } from '../server/lazy-owner-api.js'
 import { TenantApiLoopEnvironments, type ILoopEnvironments } from '../server/loop-environments.js'
 import { AccountMinter, HttpAccountLogin, type IAccountMinter, TempSecretFiles, type IAccountLogin, type IMintLog } from '../server/account-minter.js'
 import { Scenario, ServerRuntimeProvisioner, type ICredentialMinter, type IClientLauncher, type IEnvironmentReach, type IEnvironmentSeeder, type IScenarioProvisioner, type ProvisionedEnvironment } from '../scenario.js'
-import type { BackendEnvironment } from './backend-provider.js'
-import type { KindStackBackend } from './kind-stack-backend.js'
+import type { BackendEnvironment, IBackendProvider } from './backend-provider.js'
+import { KindStackBackend } from './kind-stack-backend.js'
+import { HiveIngressEnv, HiveIngressReach } from './hive-ingress-reach.js'
 import { EnvironmentHandle } from '../client/environment-handle.js'
 
 /** Seeds nothing: the tenant owner who creates the environment already owns it, and the sp0 app brings its own content. */
@@ -41,7 +42,7 @@ class StderrMintLog implements IMintLog
     }
 }
 
-/** A composed scenario plus what must be closed after it (the owner's browser session, then the stack). */
+/** A composed scenario plus what must be closed after it (the owner's browser session, then the backend). */
 export class ComposedScenario
 {
     public constructor(
@@ -75,37 +76,50 @@ export class CompositionSeams
 }
 
 /**
- * The production composition for the kind backend: the stack's tenant owner drives the environments, the reach opens the
+ * The production composition, backend-agnostic: the backend's tenant owner drives the environments, the reach opens the
  * per-environment runtime endpoint, and the account minter signs the environment account in through that endpoint, so the
- * provisioner's handle carries `AppUrl`/`RuntimeWsUrl` and the credentials carry the account login and token.
+ * provisioner's handle carries `AppUrl`/`RuntimeWsUrl` and the credentials carry the account login and token. The kind
+ * backend port-forwards its cluster; the standing backend reaches a created environment on a live, already-running hive
+ * through its ingress — no cluster is stood up and no hive is placed through the host agent.
  */
-export class KindScenarioComposition
+export class AcceptanceComposition
 {
     private static readonly Utf8 = 'utf8'
     private static readonly Newlines = /[\r\n]+$/
     private static readonly Blank = ''
 
-    /** Brings the stack up, reads its reach, and composes the real scenario (the controller's live entry point). */
-    public static async Compose(backend: KindStackBackend, plexus: PlexusLegRunnerOptions): Promise<ComposedScenario>
+    /** Provisions the selected backend, derives its reach, and composes the real scenario (the run harness's entry point). */
+    public static async Compose(backend: IBackendProvider, env: NodeJS.ProcessEnv, plexus: PlexusLegRunnerOptions): Promise<ComposedScenario>
     {
         const stack = await backend.Provision()
         try
         {
-            const reach = await backend.ReadReach()
-            return KindScenarioComposition.Build(stack, reach, ClientRuntime.ForPlexus(plexus), new CompositionSeams(), backend)
+            const reach = await AcceptanceComposition.ReachFor(backend, stack, env)
+            return AcceptanceComposition.Build(stack, reach, ClientRuntime.ForPlexus(plexus), new CompositionSeams(), backend)
         }
         catch (error)
         {
-            // The stack is already up: a failed composition must not orphan the cluster.
+            // The backend is already provisioned: a failed composition must not orphan a cluster or a created environment.
             await backend.Teardown().catch(() => undefined)
             throw error
         }
     }
 
-    /** Wires the provisioner with reach AND accounts (the carry-forward: neither is optional on this path). */
-    public static Build(stack: BackendEnvironment, reach: IEnvironmentReach, client: IClientLauncher, seams: CompositionSeams, backend?: KindStackBackend): ComposedScenario
+    /** The kind backend reads a port-forward reach from its cluster; the standing backend reaches the live hive's ingress by environment id. */
+    private static async ReachFor(backend: IBackendProvider, stack: BackendEnvironment, env: NodeJS.ProcessEnv): Promise<IEnvironmentReach>
     {
-        const C = KindScenarioComposition
+        if (backend instanceof KindStackBackend)
+        {
+            return backend.ReadReach()
+        }
+        const baseDomain = env[HiveIngressEnv.BaseDomain]?.trim() || HiveIngressReach.BaseDomainOf(stack.handle.ConsoleUrl)
+        return new HiveIngressReach(baseDomain)
+    }
+
+    /** Wires the provisioner with reach AND accounts (the carry-forward: neither is optional on this path). */
+    public static Build(stack: BackendEnvironment, reach: IEnvironmentReach, client: IClientLauncher, seams: CompositionSeams, backend?: IBackendProvider): ComposedScenario
+    {
+        const C = AcceptanceComposition
         const owner = seams.Environments === undefined
             ? new LazyOwnerApi(stack.handle.ConsoleUrl, stack.creds.OwnerEmail, readFileSync(stack.creds.PasswordFile, C.Utf8).replace(C.Newlines, C.Blank))
             : undefined

@@ -8,3 +8,5 @@ playwright-report/
 src/dev/*.log
 # Journey runs (src/journey): contexts, redacted step logs, admitted screenshots and reports, fetched by hive run --fetch.
 journey-runs/
+# Acceptance runs (acceptance-run.sh): full logs, per-spec logs, result.json/result.txt, and the gitignored hive config.
+acceptance-runs/

@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { Evidence, EvidenceFilter } from '../../../journey/evidence.js'
 import { EnvironmentSetupLeg } from '../../../journey/legs/environment-setup-leg.js'
 import { NodeProcessRunner } from '../../../journey/live/process-runner.js'
-import { KindScenarioComposition, type ComposedScenario } from '../../../runtime/backend/kind-scenario-composition.js'
-import { KindStackBackend } from '../../../runtime/backend/kind-stack-backend.js'
+import { AcceptanceComposition, type ComposedScenario } from '../../../runtime/backend/acceptance-composition.js'
+import { BackendSelector } from '../../../runtime/backend/backend-select.js'
 import { LiveGate } from '../../../runtime/backend/live-gate.js'
 import { PlexusLegRunnerOptions } from '../../../runtime/client/plexus-leg-runner.js'
 import { EnvType, Template } from '../../../runtime/wire/wire-types.js'
@@ -34,7 +34,7 @@ class Sp0Acceptance
         {
             folder = mkdtempSync(join(tmpdir(), C.EvidencePrefix))
             const plexus = new PlexusLegRunnerOptions(process.env[LiveGate.PlexusRepoVar] ?? '', new NodeProcessRunner(), new Evidence(folder, new EvidenceFilter([], [])))
-            composed = await KindScenarioComposition.Compose(new KindStackBackend(), plexus)
+            composed = await AcceptanceComposition.Compose(BackendSelector.SelectBackend(process.env), process.env, plexus)
             // The client runtime's leg runner drives the fixed `journey` environment name.
             const spec = { Name: EnvironmentSetupLeg.Environment, Template: Template.RuntimePostgres, Type: EnvType.Runtime }
             await composed.Scenario.Run(spec, async (session, provisioned) =>
@@ -55,7 +55,7 @@ class Sp0Acceptance
     }
 }
 
-test(Sp0Acceptance.Title, { skip: LiveGate.SkipUnlessKind(process.env), timeout: 30 * 60_000 }, async () =>
+test(Sp0Acceptance.Title, { skip: LiveGate.SkipUnlessLive(process.env), timeout: 30 * 60_000 }, async () =>
 {
     await Sp0Acceptance.Run()
 })

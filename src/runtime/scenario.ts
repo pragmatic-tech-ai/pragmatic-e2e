@@ -49,8 +49,11 @@ export interface ICredentialMinter
 /** How a created environment's runtime is reached from this machine (structurally satisfied by `PortForwardLoopReach`). */
 export interface IEnvironmentReach
 {
-    /** The http origin serving the environment (e.g. http://localhost:18100). */
-    Open(envName: string): Promise<string>
+    /**
+     * The origin serving the environment. The kind backend returns a loopback port-forward (e.g. http://localhost:18100)
+     * and ignores the id; a live-hive reach keys the host by the server-side `environmentId` (`https://<id>.<baseDomain>`).
+     */
+    Open(envName: string, environmentId: string): Promise<string>
     Close(envName: string): Promise<void>
 }
 
@@ -107,7 +110,7 @@ export class ServerRuntimeProvisioner implements IScenarioProvisioner
         if (this.reach !== undefined)
         {
             this.reachOpen = true
-            origin = await this.reach.Open(spec.Name)
+            origin = await this.reach.Open(spec.Name, environment.environmentId)
         }
         await this.seeder.Seed(spec.Name)
         const minted = await this.minter.Mint(spec.Name)

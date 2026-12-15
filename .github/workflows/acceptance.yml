@@ -1,14 +1,13 @@
-# The sp0/sp1/access-control acceptance suites against a real kind stack (E2E_BACKEND=kind), report-only, on the self-hosted hive
-# runner. Like journey.yml this is NOT ci.yml and NOT ubuntu-latest: the acceptance stand up the live-loop stack (WSL/
-# kind/helm/kubectl, the host agent, Playwright Chromium under xvfb, and the external Plexus checkout) and PLACE a hive
-# through the host agent. The host agent has one slot, held by the live staff hive, so — exactly as the journey's Hosted
-# path does — the whole acceptance run goes inside `hosted-window.sh around`, which stands the staff node down (1->2 slots)
-# and restores it on EXIT whatever happens. `Verify staff hive` runs with `if: always()` and is the ONE step allowed to
-# fail, so a run that leaves staff sign-in down pages the owner. The acceptance step itself is report-only.
+# The sp0/sp1/access-control acceptance suites against a LIVE, already-running hive (E2E_BACKEND=standing), report-only,
+# on the self-hosted hive-laptop runner. Unlike the old kind path this stands NOTHING up: it does not bake :dev images,
+# it does not place a hive through the host agent, and it does not stand the staff node down — so there is no staff
+# outage and no single-slot contention. It creates a throwaway test environment on the running hive through the tenant
+# API, runs the specs against it, and deletes it on teardown.
 #
-# Prep (siblings checkout, :dev image bake from the pinned sibling source, Plexus build) runs BEFORE the window, so the
-# staff outage only spans the tests. PRAGMATIC_PLEXUS_REPO is the hive's Plexus checkout, already at the journey-open
-# -surface branch. Manual only (workflow_dispatch); never on push or a schedule.
+# The standing config (console url, realm issuer, platform address, owner email, password FILE, CA FILE, Plexus checkout)
+# lives on the runner — in acceptance-runs/standing.env or the runner environment — never in the repo. `acceptance-run.sh`
+# sources it, runs the specs one at a time (the client stack is a host singleton), writes full logs to disk, and emits a
+# compact acceptance-runs/result.txt. Manual only (workflow_dispatch); never on push or a schedule.
 
 name: acceptance
 
@@ -25,14 +24,7 @@ jobs:
     runs-on: [self-hosted, hive-laptop]
     timeout-minutes: 150
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      PRAGMATIC_PLEXUS_REPO: /root/work/architecture-agent/plexus
-      # The :dev image bake and the live-loop stack read the FULL sibling checkouts (own node_modules, UIs built by the
-      # bake's Dockerfile) from here — the hive dev tree, where pragmatic-env-server sits at the acceptance commit. This is
-      # NOT the runner's `repos/` source checkouts that `npm run siblings` lays down for the harness's black-box imports.
-      PRAGMATIC_E2E_REPOS_DIR: /root/work/architecture-agent
-      E2E_LIVE: '1'
-      E2E_BACKEND: kind
+      NODE_AUTH_TOKEN: ${{ secrets.CI_TOKEN }}
       ACCEPTANCE_SPECS: ${{ github.event.inputs.specs || 'src/e2e/acceptance/tests/sp0-acceptance.test.ts src/e2e/acceptance/tests/sp1-acceptance.test.ts src/e2e/acceptance/tests/access-control-acceptance.test.ts' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -43,32 +35,18 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Playwright Chromium (e2e served-app proof)
         run: npx playwright install --with-deps chromium
-      - name: Sibling checkouts (pins the acceptance-branch env-server + platform-admin source)
+      - name: Sibling checkouts (the harness's black-box imports)
         run: npm run siblings
-      - name: Build :dev images from the pinned sibling source (carries the new routes)
-        run: npx tsx src/dev/dev-images.ts
-      # Plexus (sp0's client runtime) is NOT built here: like journey.yml, this relies on the hive's PRAGMATIC_PLEXUS_REPO
-      # checkout being pre-built (own node_modules with the Linux native binaries, apps/plexus/out, Playwright Chromium).
-      # A workflow `npm ci` here reinstalls on Linux and trips the npm optional-dependency bug (npm/cli#4828), dropping
-      # rollup/esbuild native binaries and breaking electron-vite. Keep the hive checkout built out of band.
-      - name: Acceptance (report-only; inside the staff-hive standdown window)
+      # Plexus (sp0's client runtime) is NOT built here: like journey.yml, this relies on the runner's
+      # PRAGMATIC_PLEXUS_REPO checkout being pre-built (own node_modules with the Linux native binaries, apps/plexus/out,
+      # Playwright Chromium). A workflow `npm ci` there trips the npm optional-dependency bug (npm/cli#4828).
+      - name: Acceptance against the live hive (report-only; standing backend, nothing placed)
         id: acceptance
         continue-on-error: true
-        # The live-loop stack is a singleton on the host: fixed container name
-        # (pragmatic-e2e-postgres), fixed ports (55434, 7000-7004) and one default
-        # stack folder. `node --test` runs test FILES concurrently by default, so
-        # passing several specs at once provisions several stacks at once -- they
-        # race on that shared state and corrupt each other's console-Postgres
-        # credentials (28P01 on the control-plane). Run the specs ONE AT A TIME;
-        # each scenario provisions and tears its stack down before the next starts.
-        run: |
-          mkdir -p acceptance-runs
-          PRAGMATIC_ALLOW_STAFF_HIVE_STANDDOWN=1 bash .github/scripts/hosted-window.sh around -- \
-            bash -c 'rc=0; for spec in "$@"; do echo "=== acceptance: $spec ==="; npx tsx --test "$spec" || rc=1; done; exit $rc' _ $ACCEPTANCE_SPECS 2>&1 | tee acceptance-runs/acceptance.log
-      - name: Verify staff hive (restores if still stood down)
-        if: always()
-        run: bash .github/scripts/hosted-window.sh restore-if-needed && bash .github/scripts/hosted-window.sh verify
-      - name: Upload acceptance log
+        # acceptance-run.sh sets E2E_LIVE=1, E2E_BACKEND=standing and NODE_EXTRA_CA_CERTS, sources the runner's
+        # acceptance-runs/standing.env for the hive config, and runs the specs one at a time.
+        run: bash acceptance-run.sh $ACCEPTANCE_SPECS
+      - name: Upload acceptance logs and result
         if: always()
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4
         with:
@@ -77,4 +55,4 @@ jobs:
           if-no-files-found: warn
       - name: Report-only — do not fail the workflow on a red acceptance
         if: always()
-        run: echo "acceptance outcome=${{ steps.acceptance.outcome }} (report-only; see the uploaded log)"
+        run: echo "acceptance outcome=${{ steps.acceptance.outcome }} (report-only; see acceptance-runs/result.txt)"
