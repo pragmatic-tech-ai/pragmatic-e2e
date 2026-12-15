@@ -59,10 +59,8 @@ Everything runs under a single **dedicated e2e tenant** on the hive-laptop
 deployment. This tenant is the only valid target. The **staff hive/tenant is never a
 valid target** and the runner refuses it hard (§4.4).
 
-> **Pending confirmation (Eugene):** may I designate/create a dedicated `e2e` tenant
-> on the hive deployment, or is there an existing tenant you want used? Creating it
-> is a change on the real deployment, so I will get your explicit go before executing
-> — this spec assumes a dedicated tenant named `e2e`.
+> **Decided (Eugene, 2026-12-15):** a **dedicated `e2e` tenant** is created on the
+> hive deployment; it is the only valid target.
 
 ### 4.2 Two isolation modes (per run)
 
@@ -74,13 +72,15 @@ Each run declares its mode; both live under the e2e tenant.
 - **`ephemeral`** — **create a fresh environment within the e2e tenant**, run, then
   tear it down. This is a `tenant.environment` operation *inside the existing hive*
   — crucially **not** a new kind hive through the host agent.
-  - **Known trade-off:** environment bring-up is a **supervised action**
-    (approval per run via AutomationGate / `pragmatic-act`), so ephemeral runs are
-    **not unattended** unless we pre-provision a small pool of reusable environments.
-    `attach` stays fully unattended.
+  - **Fully autonomous (decided):** environment bring-up/teardown is a supervised
+    AutomationGate action *in general*, but the test agent identity runs with its
+    **AutomationGate ceiling set to `autonomous` within the e2e tenant** (§8.4), so
+    `ephemeral` runs need **no per-run approval** — just like `attach`. Staff/prod
+    keeps its `supervised` posture; this autonomy is fenced to the test tenant.
 
 The mode is a first-class run input because different runs legitimately want
-different approaches (fast reset vs. pristine-from-scratch).
+different approaches (fast reset vs. pristine-from-scratch). An env pool is an
+optional later optimization for *speed*, not for approvals.
 
 ### 4.3 Baseline / seed
 
@@ -190,19 +190,63 @@ tenant dirty or an ephemeral environment orphaned.
 - Scope (per Eugene): platform runtime logs **and** e2e runs; **local-only**, no
   cloud sink.
 
-## 8. Auth and secrets
+## 8. Test identity, impersonation, and secrets
 
-The headless test authenticates to the env graph ws with a **bearer token** for a
-**dedicated test identity** (a test IdP identity / service identity scoped to the
-e2e tenant only — not a human or staff identity).
+Decided (Eugene, 2026-12-15): a **dedicated test IdP realm** (its own issuer,
+separate from the staff realm `pragmatic-001`) backs the e2e tenant. Everything
+below lives only in that realm / the e2e tenant.
 
-- The token is held **hive-local only** (a file/env var on hive-laptop, in the
-  `CI_TOKEN`-style discipline): it must never reach the app, an RPC result, a trace,
-  a session file, a log, git, or a message. Target profiles reference it by name, not
-  value.
+### 8.1 The test agent identity
 
-> **Pending confirmation (Eugene):** dedicated test IdP identity for this (my
-> recommendation), or reuse an existing identity/token you already have?
+A single **agentic identity** = a realm **service account** (no new principal kind
+needed): registered as an OIDC client, authenticating `client_credentials` +
+`private_key_jwt` (ES256), issued an RFC 9068 `at+jwt` with
+`pragmatic_principal: "service"`, `sub = service:<id>`, audited as `agent:<clientId>`.
+This mirrors today's `agent:coordinator` and needs no platform change to create.
+
+### 8.2 Act-as / impersonation — **a new, bounded platform capability**
+
+The e2e agent must **act as several test users** to drive multi-user scenarios. The
+platform does **not** support this today: there is no internal token-exchange,
+`act_as`/actor claim, or "run as user" path. (The only `on_behalf_of` is OAuth2 OBO
+to *upstream* IdPs, and it explicitly refuses service principals.) So this is a real,
+greenfield addition — built properly, not faked:
+
+- **Issue an act-as token** in the test realm's token issuer (tenant-idp): the agent
+  exchanges its service token for a short-lived **user token** for a named test user
+  — `sub = user:<testUserId>` carrying an **actor claim** (`act`, RFC 8693 style)
+  naming the agent — via a new internal token-exchange endpoint.
+- **Enforce service-only and test-only.** The environment server honors an act-as
+  token only when the actor is a service principal **and** a new
+  **`TokenScope` = `environment-impersonate`** is present, checked in `TokenScopeGate`
+  / `ScopedAccessContext`. The staff realm never issues that scope.
+
+This capability spans **pragmatic-shared (pragmatic-identity)** + **tenant-idp** +
+**pragmatic-env-server**; it is its own workstream and a prerequisite for any
+multi-user journey (§11).
+
+### 8.3 Test users
+
+Impersonated users are a provisioned set in the **source-local** backend of the test
+realm (username/password accounts via `LocalAccountRegistrar`), seeded as e2e
+fixtures scoped to the test/ephemeral environment's realm. There is no standing
+test-user seed today, so the e2e system owns provisioning them.
+
+### 8.4 Full autonomy on test, fenced from staff
+
+Per decision, the test agent runs with **no approvals**: its **AutomationGate ceiling
+is `autonomous`** within the e2e tenant (including `ephemeral` env bring-up/teardown),
+while staff/prod stays `supervised`. The whole impersonation capability is fenced from
+staff by four independent gates: (1) the separate test IdP realm, (2) the
+`environment-impersonate` scope the staff realm never issues, (3) service-principal-only
+enforcement, (4) the e2e-tenant allowlist / staff guard (§4.4).
+
+### 8.5 Secrets
+
+The agent's signing key / client credential is held **hive-local only** (the
+`CI_TOKEN`-style discipline): never in the app, an RPC result, a trace, a session
+file, a log, git, or a message. Target profiles reference identities by name, not by
+secret.
 
 ## 9. Repo, stack, and execution
 
@@ -215,17 +259,25 @@ e2e tenant only — not a human or staff identity).
 - Branch from `origin/main`; CI note: hosted CI on `pragmatic-ai-platform` is
   billing-blocked — the hive is the green bar.
 
-## 10. Open decisions (need Eugene)
+## 10. Decisions (resolved 2026-12-15)
 
-1. **Dedicated e2e tenant** — create `e2e`, or use an existing tenant? (§4.1)
-2. **Test identity / token** — dedicated test IdP identity, or reuse existing? (§8)
-3. **Ephemeral pool** — accept per-run supervised approval for `ephemeral`, or
-   pre-provision a small reusable environment pool so it's unattended too? (§4.2)
+1. **Dedicated e2e tenant** — create a dedicated `e2e` tenant. ✅ (§4.1)
+2. **Test identity** — a **dedicated test IdP realm** with a dedicated test agent
+   identity. ✅ (§8)
+3. **Ephemeral autonomy** — **no approvals, full autonomy** via an `autonomous`
+   AutomationGate ceiling scoped to the e2e tenant; no env pool required. ✅ (§4.2, §8.4)
+4. **Multi-user impersonation** — the test agent can **act as several test users**;
+   this is a new, test-only, bounded platform capability (§8.2). ✅ (new requirement)
 
 ## 11. Phasing
 
-- **v1:** runner + control surface + `result.json`; journey 1 (view graph data) in
-  `attach` mode; Loki sink on the hive.
-- **v2:** `ephemeral` mode (+ optional env pool); more journeys (IdP login, solution/
-  project create, env lifecycle).
+- **Platform prerequisite (parallel workstream):** the act-as / impersonation
+  capability (§8.2) across pragmatic-identity + tenant-idp + env-server, plus the
+  dedicated test IdP realm, test agent identity, and seeded test users. Needed before
+  any multi-user journey; single-identity journey 1 does not depend on it.
+- **v1:** dedicated `e2e` tenant + test realm + single test identity; runner +
+  control surface + `result.json`; journey 1 (view graph data) in `attach` mode;
+  Loki sink on the hive.
+- **v2:** impersonation live → multi-user journeys; `ephemeral` mode (fully
+  autonomous); more journeys (IdP login, solution/project create, env lifecycle).
 - **v3:** OTLP traces into SigNoz/Tempo for cross-service correlation.
