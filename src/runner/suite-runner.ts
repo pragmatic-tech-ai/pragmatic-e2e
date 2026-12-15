@@ -16,6 +16,16 @@ export class SuiteRunner
     {
     }
 
+    /** Records a refused/unstartable run: no tests execute, result.json has status `error`. */
+    public Refuse(reason: string): RunResult
+    {
+        const now = new Date();
+        this.dir.Logger.Error('run refused', { target: this.target, reason });
+        const result = ResultBuilder.Build(this.dir.RunId, this.target, this.mode, now, now, RunStatus.Error, []);
+        this.dir.WriteResult(result);
+        return result;
+    }
+
     public async Run(suite: TestSuite): Promise<RunResult>
     {
         const startedAt = new Date();

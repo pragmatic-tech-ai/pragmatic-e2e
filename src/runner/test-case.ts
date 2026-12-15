@@ -11,5 +11,7 @@ export interface TestCase
 export interface TestSuite
 {
     Name: string;
+    /** True when the suite acts on a target environment and so needs `--target`. */
+    RequiresTarget?: boolean;
     Tests(): TestCase[];
 }

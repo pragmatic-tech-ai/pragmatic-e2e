@@ -1,0 +1,24 @@
+{
+  "allowedTargetTenants": ["e2e-placeholder-tenant"],
+  "staffTenants": ["staff-placeholder-tenant"],
+  "profiles": [
+    {
+      "name": "e2e",
+      "tenant": "e2e-placeholder-tenant",
+      "environment": "e2e-placeholder-env",
+      "graphWs": "wss://graph.e2e.placeholder.invalid/ws",
+      "consoleApi": "https://console.e2e.placeholder.invalid/api",
+      "secrets": {
+        "serviceCredential": "E2E_PLACEHOLDER_SERVICE_CREDENTIAL"
+      }
+    },
+    {
+      "name": "staff-guard-fixture",
+      "tenant": "staff-placeholder-tenant",
+      "environment": "staff-placeholder-env",
+      "graphWs": "wss://graph.staff.placeholder.invalid/ws",
+      "consoleApi": "https://console.staff.placeholder.invalid/api",
+      "secrets": {}
+    }
+  ]
+}

@@ -3,17 +3,22 @@ import { SuiteRunner } from '../runner/suite-runner.js';
 import { RunDirectory } from '../runs/run-directory.js';
 import { RunStatus } from '../runs/result.js';
 import { SuiteRegistry } from '../suites/suite-registry.js';
+import { StaffGuard } from '../targets/staff-guard.js';
+import { TargetProfiles } from '../targets/target-profiles.js';
 
 /** Command-line front end: `e2e run <suite>`; status/stop arrive in later lanes. */
 export class Cli
 {
     public static readonly RunsRoot = 'runs';
+    private static readonly RefusedExit = 3;
+    private static readonly TargetFlag = '--target';
     private static readonly NotImplemented = 'not yet implemented';
-    private static readonly Usage = 'usage: e2e run <suite> | e2e status <run-id> | e2e stop <run-id>';
+    private static readonly Usage = 'usage: e2e run <suite> [--target <profile>] | e2e status <run-id> | e2e stop <run-id>';
 
     public constructor(
         private readonly out: (line: string) => void = (l) => console.log(l),
         private readonly runsRoot: string = Cli.RunsRoot,
+        private readonly targetsPath: string = TargetProfiles.DefaultPath,
     )
     {
     }
@@ -21,11 +26,11 @@ export class Cli
     /** Executes a command; returns the process exit code. */
     public async Execute(args: string[]): Promise<number>
     {
-        const [command, arg] = args;
+        const [command, arg, ...rest] = args;
         switch (command)
         {
             case 'run':
-                return this.Run(arg);
+                return this.Run(arg, Cli.TargetArg(rest));
             case 'status':
             case 'stop':
                 this.out(`e2e ${command}: ${Cli.NotImplemented}`);
@@ -36,7 +41,7 @@ export class Cli
         }
     }
 
-    private async Run(suiteName: string | undefined): Promise<number>
+    private async Run(suiteName: string | undefined, targetName: string | undefined): Promise<number>
     {
         const suite = suiteName ? SuiteRegistry.Find(suiteName) : undefined;
         if (!suite)
@@ -45,10 +50,45 @@ export class Cli
             return 2;
         }
         const dir = RunDirectory.Create(this.runsRoot);
-        const result = await new SuiteRunner(dir).Run(suite);
+        if (targetName === undefined && suite.RequiresTarget)
+        {
+            return this.Refused(dir, new SuiteRunner(dir), `suite '${suite.Name}' requires ${Cli.TargetFlag} <profile>`);
+        }
+        let runner = new SuiteRunner(dir);
+        if (targetName !== undefined)
+        {
+            runner = new SuiteRunner(dir, targetName);
+            try
+            {
+                // Guard runs BEFORE any suite executes; every failure path is a refusal (fail-closed).
+                const profiles = TargetProfiles.Load(this.targetsPath);
+                StaffGuard.FromProfiles(profiles).CheckTarget(profiles.Find(targetName));
+            }
+            catch (e)
+            {
+                return this.Refused(dir, runner, e instanceof Error ? e.message : String(e));
+            }
+        }
+        const result = await runner.Run(suite);
         this.out(`run id: ${dir.RunId}`);
         this.out(`result: ${join(dir.Path, RunDirectory.ResultFile)}`);
         this.out(`status: ${result.status}`);
         return result.status === RunStatus.Passed ? 0 : 1;
+    }
+
+    private Refused(dir: RunDirectory, runner: SuiteRunner, reason: string): number
+    {
+        runner.Refuse(reason);
+        this.out(`refused: ${reason}`);
+        this.out(`run id: ${dir.RunId}`);
+        this.out(`result: ${join(dir.Path, RunDirectory.ResultFile)}`);
+        this.out(`status: ${RunStatus.Error}`);
+        return Cli.RefusedExit;
+    }
+
+    private static TargetArg(rest: string[]): string | undefined
+    {
+        const i = rest.indexOf(Cli.TargetFlag);
+        return i >= 0 ? (rest[i + 1] ?? '') : undefined;
     }
 }

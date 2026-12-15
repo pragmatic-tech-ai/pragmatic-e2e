@@ -37,4 +37,38 @@ describe('Cli', () =>
         assert.equal(await cli.Execute(['status', 'x']), 2);
         assert.ok(out.some((l) => l.includes('not yet implemented')));
     });
+
+    it('refuses staff and unknown targets before running; writes an error result.json', async () =>
+    {
+        for (const target of ['staff-guard-fixture', 'nope', ''])
+        {
+            const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+            const out: string[] = [];
+            const code = await new Cli((l) => out.push(l), root).Execute(['run', 'self-test', '--target', target]);
+            assert.equal(code, 3);
+            const [id] = readdirSync(root);
+            const result = JSON.parse(readFileSync(join(root, id!, 'result.json'), 'utf8'));
+            assert.deepEqual(ResultBuilder.Validate(result), []);
+            assert.equal(result.status, 'error');
+            assert.equal(result.target, target);
+            assert.equal(result.counts.total, 0);
+            assert.ok(out.some((l) => l.startsWith('refused:')));
+        }
+    });
+
+    it('refuses when the target config is unreadable (fail-closed)', async () =>
+    {
+        const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+        const code = await new Cli(() => {}, root, join(root, 'missing.json')).Execute(['run', 'self-test', '--target', 'e2e']);
+        assert.equal(code, 3);
+    });
+
+    it('runs an allowlisted target and threads its name into result.json', async () =>
+    {
+        const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+        const code = await new Cli(() => {}, root).Execute(['run', 'self-test', '--target', 'e2e']);
+        assert.equal(code, 0);
+        const [id] = readdirSync(root);
+        assert.equal(JSON.parse(readFileSync(join(root, id!, 'result.json'), 'utf8')).target, 'e2e');
+    });
 });

@@ -5,6 +5,7 @@ export class SelfTestSuite implements TestSuite
 {
     public static readonly SuiteName = 'self-test';
     public readonly Name = SelfTestSuite.SuiteName;
+    public readonly RequiresTarget = false;
 
     public Tests(): TestCase[]
     {
