@@ -8,11 +8,11 @@ no replica (those are v2).
 
 | Lane | Task | Hive? | Status | Commits / notes |
 |------|------|-------|--------|-----------------|
-| C1 | Runner skeleton: CLI, run dir, result.json, logging | no | in-progress | — |
-| C2 | Target profiles + staff guard (fail-closed) | no | todo | dep: C1 |
-| C4 | Suite/test harness + status/stop | no | todo | dep: C1 |
-| C5 | Cleanup on every exit path | no | todo | dep: C3a |
-| A1 | e2e tenant + test IdP realm + agent service account | yes (RC) | todo | foundational |
+| C1 | Runner skeleton: CLI, run dir, result.json, logging | no | **done** | 09401a6 |
+| C2 | Target profiles + staff guard (fail-closed) | no | **done** | f6a8248 |
+| C4 | Suite/test harness + status/stop + cleanup hook | no | **done** | 7ae187d (fixed C1 .gitignore bug) |
+| C5 | Env teardown on every exit path (actual) | yes | todo | dep: C3a; cleanup HOOK already in C4 |
+| A1 | e2e tenant + test IdP realm + agent service account | yes (RC) | todo | foundational — NEXT |
 | A5a | One seeded source-local test user | yes | todo | dep: A1 |
 | C3a | attach mode (baseline reset) | yes | todo | dep: C2, standing e2e env |
 | D1 | Grafana + Loki + Alloy on the hive | yes (RC) | todo | — |
