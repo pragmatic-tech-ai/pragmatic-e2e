@@ -40,13 +40,16 @@ provision on the production platform (staff hive `pragmatic-001`). The agent act
   **secrets** (`put-secret = none`) — owner-driven.
 - The **owner password** from step 2 — keep it safe, never in a log/commit/message.
 
-## Parameters needed from Eugene
+## Parameters (decided by Eugene, 2026-12-15)
 
-1. Tenant **id / displayName** (proposed `pragmatic-e2e` / "Pragmatic E2E").
-2. **ownerEmail** for the e2e tenant.
-3. **clientId** — an existing ledger client with the CreateTenant entitlement, or create one.
-4. **Hive:** dedicated (`hive.create`) or place on an existing hive?
-5. Confirm Eugene mints the **e2e-agent identity** (§8), or wants to pair on it.
+1. Tenant **id / displayName**: `pragmatic-e2e` / "Pragmatic E2E".
+2. **ownerEmail**: `eugene@pragmatic-tech.ai` — tenant owner is always the pragmatic
+   platform admin (only one today, Eugene).
+3. **clientId**: reuse the **same ledger client as the `pragmatic` tenant** (that
+   client will then back 2 tenants). The RC session confirms the exact client id via
+   the ledger before queueing `tenant.create`.
+4. **Hive**: **shared** — place on the existing hive-laptop hive; no `hive.create`.
+5. **e2e-agent identity**: **mint together** (pair with Eugene on the §8 steps).
 
 ## Guardrail
 
