@@ -1,0 +1,40 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import { Cli } from '../cli.js';
+import { ResultBuilder } from '../../runs/result.js';
+
+describe('Cli', () =>
+{
+    it('`run self-test` produces a valid result.json and logs', async () =>
+    {
+        const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+        const lines: string[] = [];
+        const code = await new Cli((l) => lines.push(l), root).Execute(['run', 'self-test']);
+        assert.equal(code, 0);
+        const [id] = readdirSync(root);
+        const result = JSON.parse(readFileSync(join(root, id!, 'result.json'), 'utf8'));
+        assert.deepEqual(ResultBuilder.Validate(result), []);
+        assert.equal(result.status, 'passed');
+        assert.equal(result.target, 'unset');
+        assert.equal(result.mode, 'attach');
+        assert.equal(result.counts.total, 2);
+        for (const t of result.tests)
+        {
+            assert.ok(readFileSync(join(root, id!, t.log), 'utf8').length > 0);
+        }
+        assert.ok(readFileSync(join(root, id!, 'run.log'), 'utf8').includes('run finished'));
+        assert.ok(lines.some((l) => l.includes(id!)));
+    });
+
+    it('rejects unknown suites and stubs status/stop', async () =>
+    {
+        const out: string[] = [];
+        const cli = new Cli((l) => out.push(l), mkdtempSync(join(tmpdir(), 'e2e-cli-')));
+        assert.equal(await cli.Execute(['run', 'nope']), 2);
+        assert.equal(await cli.Execute(['status', 'x']), 2);
+        assert.ok(out.some((l) => l.includes('not yet implemented')));
+    });
+});
