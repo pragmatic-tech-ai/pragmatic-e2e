@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -188,5 +188,25 @@ describe('FederatedLoginSuite', () =>
     it('Create refuses when the run context has no target', () =>
     {
         assert.throws(() => FederatedLoginSuite.Create({ Target: null, RunId: runId }), /requires a target/);
+    });
+
+    it('Create wires the external plan provisioner when the plan env names a file', async () =>
+    {
+        const file = join(mkdtempSync(join(tmpdir(), 'e2e-plan-')), 'plan.json');
+        writeFileSync(file, JSON.stringify(basePlan()), 'utf8');
+        process.env.PRAGMATIC_E2E_FEDERATION_PLAN = file;
+        try
+        {
+            const suite = FederatedLoginSuite.Create({ Target: target(), RunId: runId });
+            await suite.Setup(logger());
+            for (const name of ['A-', 'B-', 'C-', 'D-'])
+            {
+                assert.ok(suite.Tests().find((t) => t.Name.startsWith(name)));
+            }
+        }
+        finally
+        {
+            delete process.env.PRAGMATIC_E2E_FEDERATION_PLAN;
+        }
     });
 });

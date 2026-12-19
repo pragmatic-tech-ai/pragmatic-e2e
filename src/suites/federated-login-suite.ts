@@ -5,6 +5,7 @@ import { ResolvedTarget } from '../targets/resolved-target.js';
 import { ClientCredentials, LoginDriver, LoginResult, OidcLoginClient } from '../identity/oidc-login-client.js';
 import { TokenClaims } from '../identity/token-claims.js';
 import { FederationPlan, FederationProvisioner, UnavailableFederationProvisioner } from '../identity/federation-provisioner.js';
+import { ExternalFederationProvisioner } from '../identity/external-federation-provisioner.js';
 
 /**
  * The code-driven federated-parent login journey. Setup provisions an isolated, tagged test tenant
@@ -44,7 +45,14 @@ export class FederatedLoginSuite implements TestSuite
         {
             throw new Error(`suite '${FederatedLoginSuite.SuiteName}' requires a target`);
         }
-        return new FederatedLoginSuite(context.Target, context.RunId, new UnavailableFederationProvisioner(), new OidcLoginClient());
+        return new FederatedLoginSuite(context.Target, context.RunId, FederatedLoginSuite.Provisioner(), new OidcLoginClient());
+    }
+
+    /** The external plan provisioner when the agent has written a plan (env names the file); else the fail-closed stub. */
+    private static Provisioner(env: NodeJS.ProcessEnv = process.env): FederationProvisioner
+    {
+        const planPath = env[ExternalFederationProvisioner.PlanPathEnvVar]?.trim() ?? '';
+        return planPath === '' ? new UnavailableFederationProvisioner() : new ExternalFederationProvisioner(planPath);
     }
 
     public async Setup(log: RunLogger): Promise<void>
