@@ -4,6 +4,9 @@ import { RunContext } from '../runs/run-context.js';
 import { ResolvedTarget } from '../targets/resolved-target.js';
 import { ClientCredentials, LoginDriver, LoginResult, OidcLoginClient } from '../identity/oidc-login-client.js';
 import { TokenClaims } from '../identity/token-claims.js';
+import { ProcessCommandRunner } from '../identity/command-runner.js';
+import { ThrowawayParentIdp } from '../identity/throwaway-parent-idp.js';
+import { ThrowawayParentFederationProvisioner } from '../identity/throwaway-parent-federation-provisioner.js';
 import { FederationPlan, FederationProvisioner, UnavailableFederationProvisioner } from '../identity/federation-provisioner.js';
 import { ExternalFederationProvisioner } from '../identity/external-federation-provisioner.js';
 
@@ -45,14 +48,30 @@ export class FederatedLoginSuite implements TestSuite
         {
             throw new Error(`suite '${FederatedLoginSuite.SuiteName}' requires a target`);
         }
-        return new FederatedLoginSuite(context.Target, context.RunId, FederatedLoginSuite.Provisioner(), new OidcLoginClient());
+        return new FederatedLoginSuite(context.Target, context.RunId, FederatedLoginSuite.Provisioner(context.RunId), new OidcLoginClient());
     }
 
-    /** The external plan provisioner when the agent has written a plan (env names the file); else the fail-closed stub. */
-    private static Provisioner(env: NodeJS.ProcessEnv = process.env): FederationProvisioner
+    /**
+     * With a plan file AND a parent-target file named: the throwaway-parent provisioner (disposable parent
+     * IdP per run). With only a plan file: the external plan provisioner. Otherwise the fail-closed stub.
+     */
+    public static Provisioner(runId: string, env: NodeJS.ProcessEnv = process.env): FederationProvisioner
     {
         const planPath = env[ExternalFederationProvisioner.PlanPathEnvVar]?.trim() ?? '';
-        return planPath === '' ? new UnavailableFederationProvisioner() : new ExternalFederationProvisioner(planPath);
+        if (planPath === '')
+        {
+            return new UnavailableFederationProvisioner();
+        }
+        const targetFile = env[ThrowawayParentFederationProvisioner.TargetFileEnvVar]?.trim() ?? '';
+        if (targetFile === '')
+        {
+            return new ExternalFederationProvisioner(planPath);
+        }
+        const timeout = Number(env[ThrowawayParentFederationProvisioner.PlanTimeoutEnvVar]);
+        const parent = new ThrowawayParentIdp(new ProcessCommandRunner(), ThrowawayParentIdp.OptionsFromEnv(runId, env));
+        return Number.isFinite(timeout) && timeout > 0
+            ? new ThrowawayParentFederationProvisioner(parent, targetFile, planPath, timeout)
+            : new ThrowawayParentFederationProvisioner(parent, targetFile, planPath);
     }
 
     public async Setup(log: RunLogger): Promise<void>
