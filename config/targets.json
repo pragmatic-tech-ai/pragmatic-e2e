@@ -1,23 +1,21 @@
 {
-  "allowedTargetTenants": ["e2e-placeholder-tenant"],
-  "staffTenants": ["staff-placeholder-tenant"],
+  "allowedTargetTenants": ["e2e-fedlogin"],
+  "staffTenants": ["pragmatic-001"],
   "profiles": [
     {
       "name": "e2e",
-      "tenant": "e2e-placeholder-tenant",
-      "environment": "e2e-placeholder-env",
-      "graphWs": "wss://graph.e2e.placeholder.invalid/ws",
-      "consoleApi": "https://console.e2e.placeholder.invalid/api",
-      "secrets": {
-        "serviceCredential": "E2E_PLACEHOLDER_SERVICE_CREDENTIAL"
-      }
+      "tenant": "e2e-fedlogin",
+      "environment": "dev",
+      "graphWs": "wss://e2e-fedlogin.hives.pragmatic-tech.ai/ws",
+      "consoleApi": "https://e2e-fedlogin.hives.pragmatic-tech.ai/api",
+      "secrets": {}
     },
     {
       "name": "staff-guard-fixture",
-      "tenant": "staff-placeholder-tenant",
-      "environment": "staff-placeholder-env",
-      "graphWs": "wss://graph.staff.placeholder.invalid/ws",
-      "consoleApi": "https://console.staff.placeholder.invalid/api",
+      "tenant": "pragmatic-001",
+      "environment": "prod",
+      "graphWs": "wss://pragmatic-001-mbtn.hives.pragmatic-tech.ai/ws",
+      "consoleApi": "https://pragmatic-001-mbtn.hives.pragmatic-tech.ai/api",
       "secrets": {}
     }
   ]

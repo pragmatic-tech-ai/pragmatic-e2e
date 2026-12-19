@@ -24,6 +24,13 @@ describe('RunDirectory', () =>
         assert.notEqual(RunDirectory.NewRunId(new Date()), RunDirectory.NewRunId(new Date()));
     });
 
+    it('honours an explicit, filesystem-safe run-id override from the environment', () =>
+    {
+        const dir = RunDirectory.Create(Fixture.Root(), new Date(), { PRAGMATIC_E2E_RUN_ID: 'fed-abc123' });
+        assert.equal(dir.RunId, 'fed-abc123');
+        assert.throws(() => RunDirectory.Create(Fixture.Root(), new Date(), { PRAGMATIC_E2E_RUN_ID: 'bad id/slash' }), /invalid/);
+    });
+
     it('writes JSON-line run.log and mirrors per-test logs into it', () =>
     {
         const dir = RunDirectory.Create(Fixture.Root());
