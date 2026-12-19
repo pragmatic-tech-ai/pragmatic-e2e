@@ -64,6 +64,27 @@ describe('Cli', () =>
         assert.equal(code, 3);
     });
 
+    it('refuses a target-requiring suite with no --target', async () =>
+    {
+        const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+        const out: string[] = [];
+        const code = await new Cli((l) => out.push(l), root).Execute(['run', 'federated-login']);
+        assert.equal(code, 3);
+        assert.ok(out.some((l) => l.startsWith('refused:') && l.includes('requires --target')));
+    });
+
+    it('accepts a target for federated-login but ends in error until provisioning is wired', async () =>
+    {
+        const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));
+        const code = await new Cli(() => {}, root).Execute(['run', 'federated-login', '--target', 'e2e']);
+        assert.equal(code, 1);
+        const [id] = readdirSync(root);
+        const result = JSON.parse(readFileSync(join(root, id!, 'result.json'), 'utf8'));
+        assert.deepEqual(ResultBuilder.Validate(result), []);
+        assert.equal(result.status, 'error');
+        assert.equal(result.target, 'e2e');
+    });
+
     it('runs an allowlisted target and threads its name into result.json', async () =>
     {
         const root = mkdtempSync(join(tmpdir(), 'e2e-cli-'));

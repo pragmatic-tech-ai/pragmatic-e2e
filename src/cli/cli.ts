@@ -1,11 +1,14 @@
 import { join } from 'node:path';
 import { SuiteRunner } from '../runner/suite-runner.js';
+import { TestSuite } from '../runner/test-case.js';
 import { RunDirectory } from '../runs/run-directory.js';
 import { RunStatus } from '../runs/result.js';
+import { RunContext } from '../runs/run-context.js';
 import { ControlOutcome, RunControl } from '../runs/run-control.js';
 import { SuiteRegistry } from '../suites/suite-registry.js';
 import { StaffGuard } from '../targets/staff-guard.js';
 import { TargetProfiles } from '../targets/target-profiles.js';
+import { ResolvedTarget } from '../targets/resolved-target.js';
 
 /** Command-line front end: `e2e run <suite>`; status/stop arrive in later lanes. */
 export class Cli
@@ -43,18 +46,19 @@ export class Cli
 
     private async Run(suiteName: string | undefined, targetName: string | undefined): Promise<number>
     {
-        const suite = suiteName ? SuiteRegistry.Find(suiteName) : undefined;
-        if (!suite)
+        const descriptor = suiteName ? SuiteRegistry.Find(suiteName) : undefined;
+        if (!descriptor)
         {
             this.out(`unknown suite '${suiteName ?? ''}'; available: ${SuiteRegistry.Names().join(', ')}`);
             return 2;
         }
         const dir = RunDirectory.Create(this.runsRoot);
-        if (targetName === undefined && suite.RequiresTarget)
+        if (targetName === undefined && descriptor.RequiresTarget)
         {
-            return this.Refused(dir, new SuiteRunner(dir), `suite '${suite.Name}' requires ${Cli.TargetFlag} <profile>`);
+            return this.Refused(dir, new SuiteRunner(dir), `suite '${descriptor.Name}' requires ${Cli.TargetFlag} <profile>`);
         }
         let runner = new SuiteRunner(dir);
+        let context: RunContext = { Target: null, RunId: dir.RunId };
         if (targetName !== undefined)
         {
             runner = new SuiteRunner(dir, targetName);
@@ -62,12 +66,23 @@ export class Cli
             {
                 // Guard runs BEFORE any suite executes; every failure path is a refusal (fail-closed).
                 const profiles = TargetProfiles.Load(this.targetsPath);
-                StaffGuard.FromProfiles(profiles).CheckTarget(profiles.Find(targetName));
+                const profile = profiles.Find(targetName);
+                StaffGuard.FromProfiles(profiles).CheckTarget(profile);
+                context = { Target: new ResolvedTarget(profile!), RunId: dir.RunId };
             }
             catch (e)
             {
                 return this.Refused(dir, runner, e instanceof Error ? e.message : String(e));
             }
+        }
+        let suite: TestSuite;
+        try
+        {
+            suite = descriptor.Create(context);
+        }
+        catch (e)
+        {
+            return this.Refused(dir, runner, e instanceof Error ? e.message : String(e));
         }
         const result = await runner.Run(suite);
         this.out(`run id: ${dir.RunId}`);
