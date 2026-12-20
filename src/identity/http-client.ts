@@ -104,6 +104,15 @@ export class HttpClient
     {
     }
 
+    /**
+     * A fresh client over the same transport with an empty cookie jar. One login flow gets one jar,
+     * so a prior flow's session cookies (e.g. an operator's parent SSO) never bleed into the next.
+     */
+    public FreshSession(): HttpClient
+    {
+        return new HttpClient(this.transport, new CookieJar());
+    }
+
     /** Sends one request (no redirect follow), attaching stored cookies and recording any Set-Cookie. */
     public async Send(request: HttpRequest): Promise<HttpResponse>
     {

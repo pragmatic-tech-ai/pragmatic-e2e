@@ -86,20 +86,22 @@ export class OidcLoginClient implements LoginDriver
 
     public async LoginLocal(realm: RealmEndpoint, client: ClientCredentials, credentials: Credentials, options: LoginOptions = {}): Promise<LoginResult>
     {
+        const http = this.http.FreshSession();
         const oauth = new OAuthRequest();
         const query = OidcLoginClient.AuthorizeQuery(client, oauth, options, options.LocalMarker === true);
-        const login = await this.http.Send(this.PasswordLogin(realm, query, credentials));
+        const login = await http.Send(this.PasswordLogin(realm, query, credentials));
         const redirect = OidcLoginClient.RedirectFrom(login);
         const code = OidcLoginClient.CodeFrom(redirect, oauth.State);
-        return this.Exchange(realm, client, oauth, code);
+        return this.Exchange(http, realm, client, oauth, code);
     }
 
     public async LoginFederated(tenant: RealmEndpoint, client: ClientCredentials, credentials: Credentials, options: LoginOptions = {}): Promise<LoginResult>
     {
+        const http = this.http.FreshSession();
         const oauth = new OAuthRequest();
         const query = OidcLoginClient.AuthorizeQuery(client, oauth, options, false);
         // The delegating tenant realm redirects to the parent realm's login page; land on it (a 200).
-        const landing = await this.http.FollowUntil({
+        const landing = await http.FollowUntil({
             Method: 'GET',
             Url: `${OidcLoginClient.RealmPrefix(tenant)}${OidcLoginClient.AuthorizePath}?${query}`,
             Headers: { accept: 'text/html' },
@@ -112,17 +114,17 @@ export class OidcLoginClient implements LoginDriver
         const parent = new URL(landing.Url);
         const parentQuery = parent.search.slice(1);
         const parentLoginUrl = `${parent.origin}${parent.pathname.replace(OidcLoginClient.AuthorizePath, OidcLoginClient.LoginPath)}`;
-        const parentLogin = await this.http.Send(OidcLoginClient.PasswordLoginAt(parentLoginUrl, parent.origin, parentQuery, credentials));
+        const parentLogin = await http.Send(OidcLoginClient.PasswordLoginAt(parentLoginUrl, parent.origin, parentQuery, credentials));
         const callback = OidcLoginClient.RedirectFrom(parentLogin);
         // Follow the broker callback (carries the idp_broker cookie on the tenant host); stop at the client redirect_uri.
-        const done = await this.http.FollowUntil({ Method: 'GET', Url: callback, Headers: { accept: 'text/html' } }, client.RedirectUri);
+        const done = await http.FollowUntil({ Method: 'GET', Url: callback, Headers: { accept: 'text/html' } }, client.RedirectUri);
         const location = done.Headers['location'];
         if (!HttpClient.IsRedirect(done.Status) || location === undefined)
         {
             throw new LoginError('broker callback did not redirect to the client redirect_uri');
         }
         const code = OidcLoginClient.CodeFrom(location, oauth.State);
-        return this.Exchange(tenant, client, oauth, code);
+        return this.Exchange(http, tenant, client, oauth, code);
     }
 
     private PasswordLogin(realm: RealmEndpoint, query: string, credentials: Credentials): HttpRequest
@@ -140,7 +142,7 @@ export class OidcLoginClient implements LoginDriver
         };
     }
 
-    private async Exchange(realm: RealmEndpoint, client: ClientCredentials, oauth: OAuthRequest, code: string): Promise<LoginResult>
+    private async Exchange(http: HttpClient, realm: RealmEndpoint, client: ClientCredentials, oauth: OAuthRequest, code: string): Promise<LoginResult>
     {
         const form = new URLSearchParams({
             grant_type: OidcLoginClient.GrantAuthorizationCode,
@@ -150,7 +152,7 @@ export class OidcLoginClient implements LoginDriver
             client_id: client.ClientId,
             client_secret: client.ClientSecret,
         });
-        const response = await this.http.Send({
+        const response = await http.Send({
             Method: 'POST',
             Url: `${OidcLoginClient.RealmPrefix(realm)}${OidcLoginClient.TokenPath}`,
             Headers: { 'content-type': OidcLoginClient.FormType, accept: OidcLoginClient.JsonType },
