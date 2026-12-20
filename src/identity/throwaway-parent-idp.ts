@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -147,7 +147,9 @@ export class ThrowawayParentIdp
     private WriteSecrets(adminToken: string, dbPassword: string): string
     {
         const dir = mkdtempSync(join(tmpdir(), 'e2e-parent-'));
-        mkdirSync(dir, { recursive: true, mode: ThrowawayParentIdp.SecretDirMode });
+        // mkdtemp creates the dir 0700; the parent IdP container's non-root user must traverse it to
+        // read the mounted secrets, so widen it to SecretDirMode (chmod, since the dir already exists).
+        chmodSync(dir, ThrowawayParentIdp.SecretDirMode);
         const pg = `${this.name}-db`;
         writeFileSync(join(dir, 'admin-token'), adminToken, { mode: ThrowawayParentIdp.SecretFileMode });
         writeFileSync(join(dir, 'database-url'), `postgres://postgres:${dbPassword}@${pg}:5432/postgres`, { mode: ThrowawayParentIdp.SecretFileMode });
