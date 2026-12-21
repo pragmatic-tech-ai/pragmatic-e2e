@@ -22,7 +22,7 @@ function basePlan(overrides: Partial<FederationPlan> = {}): FederationPlan
         TenantRealm: tenantRealm,
         ParentRealm: { IssuerBase: 'https://login.test', Realm: 'org-pragmatic' },
         ClientId: 'console', ClientSecret: 's', RedirectUri: 'https://console.test/cb',
-        OperatorGroup: `/e2e-operators-${runId}`,
+        OperatorGroup: `/tenant-admins/${tenantRealm.Realm}`,
         GroupMappedRealms: ['tenant-1'],
         Operator: { Email: 'op@x', Password: 'p' },
         PlainPrincipal: { Email: 'plain@x', Password: 'p' },
@@ -118,7 +118,7 @@ async function runCase(suite: FederatedLoginSuite, name: string): Promise<void>
 }
 
 const happyLogins = (): Map<string, LoginResult> => new Map([
-    ['op@x', result(['admin'], [`/e2e-operators-${runId}`], 'op')],
+    ['op@x', result(['admin'], [`/tenant-admins/${tenantRealm.Realm}`], 'op')],
     ['plain@x', result([], [], 'plain')],
     ['owner@x', result(['admin'], [], 'owner')],
 ]);
@@ -141,7 +141,7 @@ describe('FederatedLoginSuite', () =>
     it('A fails when the federated operator does not receive admin', async () =>
     {
         const logins = happyLogins();
-        logins.set('op@x', result([], [`/e2e-operators-${runId}`], 'op'));
+        logins.set('op@x', result([], [`/tenant-admins/${tenantRealm.Realm}`], 'op'));
         const { suite } = suiteWith(basePlan(), logins);
         await suite.Setup(logger());
         await assert.rejects(runCase(suite, 'A-'), /did not receive 'admin'/);
@@ -165,11 +165,11 @@ describe('FederatedLoginSuite', () =>
         await assert.rejects(runCase(suite, 'B-'), /received 'admin'/);
     });
 
-    it('D fails when the operator group is not run-scoped', async () =>
+    it('D fails when the operator group is not tenant-scoped', async () =>
     {
         const { suite } = suiteWith(basePlan({ OperatorGroup: '/operators' }), happyLogins());
         await suite.Setup(logger());
-        await assert.rejects(runCase(suite, 'D-'), /not run-scoped/);
+        await assert.rejects(runCase(suite, 'D-'), /not tenant-scoped/);
     });
 
     it('D fails when the operator group is mapped beyond the test tenant (e.g. staff)', async () =>

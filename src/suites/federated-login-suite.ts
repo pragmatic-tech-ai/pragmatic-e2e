@@ -22,7 +22,7 @@ import { FederationEnvVar, FederationRunConfig } from '../federation/federation-
  *   A. A federated operator (in the run's operator group) lands on the tenant with `admin`.
  *   B. A federated principal in no operator group signs in but gets NO `admin` (no implicit admin).
  *   C. The tenant's local break-glass Owner still signs in with `admin`.
- *   D. Isolation: the operator group is run-scoped and mapped to `admin` only in the test tenant.
+ *   D. Isolation: the operator group is the test tenant's own per-tenant group, mapped to `admin` only in the test tenant realm.
  */
 export class FederatedLoginSuite implements TestSuite
 {
@@ -157,7 +157,7 @@ export class FederatedLoginSuite implements TestSuite
     }
 
     /**
-     * D (isolation, structural). The operator group must be run-scoped and mapped to `admin` only in
+     * D (isolation, structural). The operator group must be the test tenant's own per-tenant group (bound to its realm), mapped to `admin` only in
      * the test tenant realm — never in a shared group and never into staff. A live staff-realm login
      * negative is deliberately not attempted: staff is a production realm (and the staff guard refuses
      * it as a target). This checks the invariant the provisioner must uphold.
@@ -165,16 +165,16 @@ export class FederatedLoginSuite implements TestSuite
     private async AssertOperatorIsolatedFromStaff(log: RunLogger): Promise<void>
     {
         const plan = this.Plan();
-        if (!plan.OperatorGroup.includes(this.runId))
+        if (!plan.OperatorGroup.includes(plan.TenantRealm.Realm))
         {
-            throw new Error(`operator group '${plan.OperatorGroup}' is not run-scoped (missing run id '${this.runId}'); a shared group would grant admin beyond the test tenant`);
+            throw new Error(`operator group '${plan.OperatorGroup}' is not tenant-scoped (missing the test tenant realm '${plan.TenantRealm.Realm}'); a shared group would grant admin beyond the test tenant`);
         }
         const mapped = plan.GroupMappedRealms;
         if (mapped.length !== 1 || mapped[0] !== plan.TenantRealm.Realm)
         {
             throw new Error(`operator group is mapped into ${JSON.stringify(mapped)}; it must map only into the test tenant realm '${plan.TenantRealm.Realm}'`);
         }
-        log.Info('isolation holds: run-scoped operator group mapped only into the test tenant', {
+        log.Info('isolation holds: per-tenant operator group mapped only into the test tenant', {
             operatorGroup: plan.OperatorGroup,
             tenantRealm: plan.TenantRealm.Realm,
         });

@@ -28,10 +28,12 @@ class FakeInvoker implements ActInvoker
     public readonly Bodies = new Map<string, unknown>([
         ['tenant create', { id: Tenant, ownerEmail: 'owner@x', owner: { email: 'owner@x', password: 'owner-pw-S' } }],
         ['provision run', { secrets: { ownerPassword: 'owner-pw-provision' } }],
-        ['tenant.realm register-login-client', { clientId: 'e2e-fedlogin-run-1', redirectUris: ['https://cb.test/callback'], secret: 'client-secret-S' }],
-        ['org-operators seed', { password: 'operator-pw-S' }],
-        ['org-operators seed-principal', { principalId: 'e2e-fedlogin-e2e-abc', password: 'plain-pw-S' }],
+        ['tenant-realm register-login-client', { clientId: 'e2e-fedlogin-run-1', redirectUris: ['https://cb.test/callback'], secret: 'client-secret-S' }],
     ]);
+    // Both the operator and the plain principal go through seed-principal; the control plane mints the id and, for
+    // operator:true, also returns the per-tenant group it added them to.
+    private static readonly OperatorSeed = { principalId: 'e2e-fedlogin-e2e-op', password: 'operator-pw-S', group: `/tenant-admins/${Tenant}` };
+    private static readonly PlainSeed = { principalId: 'e2e-fedlogin-e2e-abc', password: 'plain-pw-S' };
 
     public async Invoke(area: string, verb: string, params: Record<string, string>, body: unknown): Promise<ActExecuted>
     {
@@ -41,6 +43,11 @@ class FakeInvoker implements ActInvoker
         if (failure !== undefined)
         {
             throw failure;
+        }
+        if (key === 'org-operators seed-principal')
+        {
+            const asOperator = (body as { operator?: boolean }).operator === true;
+            return { Status: 201, Body: asOperator ? FakeInvoker.OperatorSeed : FakeInvoker.PlainSeed };
         }
         return { Status: 200, Body: this.Bodies.get(key) };
     }
@@ -55,6 +62,14 @@ class FakeInvoker implements ActInvoker
         const call = this.Calls.find((c) => c.Key === key);
         assert.ok(call, `no call ${key}`);
         return call;
+    }
+
+    /** The nth (0-based) call of a key, for the two seed-principal / teardown-principal calls. */
+    public CallN(key: string, n: number): Call
+    {
+        const calls = this.Calls.filter((c) => c.Key === key);
+        assert.ok(calls[n], `no call ${key}#${n}`);
+        return calls[n];
     }
 }
 
@@ -108,8 +123,8 @@ describe('ActFederationProvisioner', () =>
 
         assert.deepEqual(invoker.Keys(), [
             'tenant create',
-            'tenant.realm register-login-client',
-            'org-operators seed',
+            'tenant-realm register-login-client',
+            'org-operators seed-principal',
             'org-operators seed-principal',
         ]);
         assert.deepEqual(invoker.Call('tenant create').Body, {
@@ -119,7 +134,7 @@ describe('ActFederationProvisioner', () =>
             ownerEmail: 'owner-run-1@e2e.pragmatic-tech.ai',
             tags: ['temporary', 'teardown'],
         });
-        const register = invoker.Call('tenant.realm register-login-client');
+        const register = invoker.Call('tenant-realm register-login-client');
         assert.deepEqual(register.Params, { id: Tenant });
         assert.deepEqual(register.Body, {
             clientId: 'e2e-fedlogin-run-1',
@@ -127,16 +142,11 @@ describe('ActFederationProvisioner', () =>
             idpTarget: { adminUrl: 'https://hive-idp.test/_admin', publicIssuerBase: 'https://hive-idp.test' },
             idpTargetCredential: { adminToken: 'admin-token-S', ca: 'ca-pem-S' },
         });
-        const seed = invoker.Call('org-operators seed');
-        assert.deepEqual(seed.Params, { clientId: 'pragmatic' });
-        assert.deepEqual(seed.Body, {
-            email: 'op-run-1@e2e.pragmatic-tech.ai',
-            principalId: 'e2e-op-run-1',
-            displayName: 'E2E Operator run-1',
-            group: `/tenant-admins/${Tenant}`,
-            tenantId: Tenant,
-        });
-        const plain = invoker.Call('org-operators seed-principal');
+        // The operator is the first seed-principal (operator:true); the plain principal the second (no group).
+        const operatorSeed = invoker.CallN('org-operators seed-principal', 0);
+        assert.deepEqual(operatorSeed.Params, { id: Tenant });
+        assert.deepEqual(operatorSeed.Body, { email: 'op-run-1@e2e.pragmatic-tech.ai', displayName: 'E2E Operator run-1', operator: true });
+        const plain = invoker.CallN('org-operators seed-principal', 1);
         assert.deepEqual(plain.Params, { id: Tenant });
         assert.deepEqual(plain.Body, { email: 'plain-run-1@e2e.pragmatic-tech.ai', displayName: 'E2E Plain run-1' });
         for (const secret of Secrets)
@@ -197,20 +207,21 @@ describe('ActFederationProvisioner', () =>
         const subject = provisioner(invoker);
         await subject.Provision(target(), 'run-1', logger().Log);
         invoker.Calls.length = 0;
-        invoker.Failures.set('org-operators teardown', [new ActInvocationError({ Action: 'platform.org-operators.teardown', Kind: 'queued' })]);
+        // The plain principal's teardown (the first teardown-principal) fails; teardown must continue past it.
+        invoker.Failures.set('org-operators teardown-principal', [new ActInvocationError({ Action: 'platform.org-operators.teardown-principal', Kind: 'queued' })]);
         const log = logger();
         await subject.Teardown(log.Log);
 
         assert.deepEqual(invoker.Keys(), [
             'org-operators teardown-principal',
-            'org-operators teardown',
-            'tenant.realm deregister-login-client',
+            'org-operators teardown-principal',
+            'tenant-realm deregister-login-client',
             'tenant deregister-broker',
             'tenant delete',
         ]);
-        assert.deepEqual(invoker.Call('org-operators teardown-principal').Params, { id: Tenant, principalId: 'e2e-fedlogin-e2e-abc' });
-        assert.deepEqual(invoker.Call('org-operators teardown').Body, { group: `/tenant-admins/${Tenant}`, principals: ['e2e-op-run-1'] });
-        assert.deepEqual(invoker.Call('tenant.realm deregister-login-client').Params, { id: Tenant, clientId: 'e2e-fedlogin-run-1' });
+        assert.deepEqual(invoker.CallN('org-operators teardown-principal', 0).Params, { id: Tenant, principalId: 'e2e-fedlogin-e2e-abc' });
+        assert.deepEqual(invoker.CallN('org-operators teardown-principal', 1).Params, { id: Tenant, principalId: 'e2e-fedlogin-e2e-op' });
+        assert.deepEqual(invoker.Call('tenant-realm deregister-login-client').Params, { id: Tenant, clientId: 'e2e-fedlogin-run-1' });
         assert.ok(log.Text().includes('teardown step failed'));
 
         invoker.Calls.length = 0;
@@ -241,8 +252,8 @@ describe('ProcessActInvoker', () =>
 {
     it('builds argv with params and keeps the body on stdin', () =>
     {
-        assert.deepEqual(ProcessActInvoker.BuildArgs('frontdoor', 'tenant.realm', 'register-login-client', { id: Tenant }, true, 60),
-            ['frontdoor', 'tenant.realm', 'register-login-client', '--param', `id=${Tenant}`, '--body-file', '-', '--wait', '--timeout', '60']);
+        assert.deepEqual(ProcessActInvoker.BuildArgs('frontdoor', 'tenant-realm', 'register-login-client', { id: Tenant }, true, 60),
+            ['frontdoor', 'tenant-realm', 'register-login-client', '--param', `id=${Tenant}`, '--body-file', '-', '--wait', '--timeout', '60']);
         assert.ok(!ProcessActInvoker.BuildArgs('frontdoor', 'tenant', 'delete', { id: Tenant }, false, 60).includes('--body-file'));
     });
 

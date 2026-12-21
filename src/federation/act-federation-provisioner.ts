@@ -17,7 +17,7 @@ enum ActArea
     Tenant = 'tenant',
     Hive = 'hive',
     Provision = 'provision',
-    TenantRealm = 'tenant.realm',
+    TenantRealm = 'tenant-realm',
     OrgOperators = 'org-operators',
 }
 
@@ -49,7 +49,7 @@ interface CreatedArtifacts
     TenantId?: string;
     HiveId?: string;
     LoginClient?: { Id: string; Target: IdpTargetFields };
-    Operator?: { PrincipalId: string; Group: string };
+    OperatorPrincipalId?: string;
     PlainPrincipalId?: string;
 }
 
@@ -77,7 +77,6 @@ export class ActFederationProvisioner implements FederationProvisioner
         const config = this.config;
         const tenant = target.Tenant;
         const ownerEmail = config.OwnerEmail ?? this.Email('owner', runId);
-        const operatorGroup = config.OperatorGroup ?? `/tenant-admins/${tenant}`;
         const redirectUri = config.RedirectUri ?? `https://${tenant}.hives.pragmatic-tech.ai/oidc/callback`;
         // Read before anything is created, so a bad CA path fails with nothing to tear down.
         const idp = this.IdpTarget();
@@ -114,14 +113,19 @@ export class ActFederationProvisioner implements FederationProvisioner
         const registeredRedirect = ActFederationProvisioner.Require(Array.isArray(redirects) ? redirects[0] : undefined, 'register-login-client redirectUris');
         log.Info('login client registered', { testTenant: tenant, clientId });
 
-        const operatorId = `e2e-op-${runId}`;
+        // The operator is seeded via the same autonomous, tenant-keyed seed-principal, with operator:true so the control
+        // plane mints its id AND adds it to THIS tenant's own per-tenant admin group (server-derived; the plan's
+        // OperatorGroup is whatever the action reports it mapped, never a value we chose).
         const operatorEmail = this.Email('op', runId);
-        const seeded = await this.invoker.Invoke(ActArea.OrgOperators, ActVerb.Seed, { clientId: config.ClientId },
-            { email: operatorEmail, principalId: operatorId, displayName: `E2E Operator ${runId}`, group: operatorGroup, tenantId: tenant });
-        this.created.Operator = { PrincipalId: operatorId, Group: operatorGroup };
+        const seeded = await this.invoker.Invoke(ActArea.OrgOperators, ActVerb.SeedPrincipal, { id: tenant },
+            { email: operatorEmail, displayName: `E2E Operator ${runId}`, operator: true });
+        const seededFields = ActFederationProvisioner.Fields(seeded.Body);
+        const operatorId = ActFederationProvisioner.Require(seededFields['principalId'], 'seed-principal (operator) principalId');
+        const operatorGroup = ActFederationProvisioner.Require(seededFields['group'], 'seed-principal (operator) group');
+        this.created.OperatorPrincipalId = operatorId;
         const operator: Credentials = {
             Email: operatorEmail,
-            Password: ActFederationProvisioner.Require(ActFederationProvisioner.Fields(seeded.Body)['password'], 'org-operators seed password'),
+            Password: ActFederationProvisioner.Require(seededFields['password'], 'seed-principal (operator) password'),
         };
         log.Info('operator seeded', { principalId: operatorId, operatorGroup });
 
@@ -152,7 +156,7 @@ export class ActFederationProvisioner implements FederationProvisioner
 
     public async Teardown(log: RunLogger): Promise<void>
     {
-        const { TenantId: tenant, HiveId: hive, LoginClient: client, Operator: operator, PlainPrincipalId: plain } = this.created;
+        const { TenantId: tenant, HiveId: hive, LoginClient: client, OperatorPrincipalId: operator, PlainPrincipalId: plain } = this.created;
         this.created = {};
         if (tenant === undefined)
         {
@@ -164,8 +168,7 @@ export class ActFederationProvisioner implements FederationProvisioner
         }
         if (operator !== undefined)
         {
-            await this.Undo(ActArea.OrgOperators, ActVerb.Teardown, { clientId: this.config.ClientId },
-                { group: operator.Group, principals: [operator.PrincipalId] }, log);
+            await this.Undo(ActArea.OrgOperators, ActVerb.TeardownPrincipal, { id: tenant, principalId: operator }, undefined, log);
         }
         if (client !== undefined)
         {
