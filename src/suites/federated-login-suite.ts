@@ -9,6 +9,9 @@ import { ThrowawayParentIdp } from '../identity/throwaway-parent-idp.js';
 import { ThrowawayParentFederationProvisioner } from '../identity/throwaway-parent-federation-provisioner.js';
 import { FederationPlan, FederationProvisioner, UnavailableFederationProvisioner } from '../identity/federation-provisioner.js';
 import { ExternalFederationProvisioner } from '../identity/external-federation-provisioner.js';
+import { ActFederationProvisioner } from '../federation/act-federation-provisioner.js';
+import { ProcessActInvoker } from '../federation/act-invoker.js';
+import { FederationEnvVar, FederationRunConfig } from '../federation/federation-run-config.js';
 
 /**
  * The code-driven federated-parent login journey. Setup provisions an isolated, tagged test tenant
@@ -41,7 +44,7 @@ export class FederatedLoginSuite implements TestSuite
     {
     }
 
-    /** Builds the suite with the real login client and the default (unavailable-until-E-fed-2) provisioner. */
+    /** Builds the suite with the real login client and the provisioner the environment selects. */
     public static Create(context: RunContext): FederatedLoginSuite
     {
         if (context.Target === null)
@@ -52,11 +55,18 @@ export class FederatedLoginSuite implements TestSuite
     }
 
     /**
-     * With a plan file AND a parent-target file named: the throwaway-parent provisioner (disposable parent
+     * With a pragmatic-act console named: the act-driven provisioner (the plan is assembled by governed actions).
+     * Otherwise, with a plan file AND a parent-target file named: the throwaway-parent provisioner (disposable parent
      * IdP per run). With only a plan file: the external plan provisioner. Otherwise the fail-closed stub.
      */
     public static Provisioner(runId: string, env: NodeJS.ProcessEnv = process.env): FederationProvisioner
     {
+        const fedConsole = env[FederationEnvVar.Console]?.trim() ?? '';
+        if (fedConsole !== '')
+        {
+            const config = FederationRunConfig.FromEnv(env);
+            return new ActFederationProvisioner(new ProcessActInvoker(fedConsole, config.TimeoutSeconds), config);
+        }
         const planPath = env[ExternalFederationProvisioner.PlanPathEnvVar]?.trim() ?? '';
         if (planPath === '')
         {
