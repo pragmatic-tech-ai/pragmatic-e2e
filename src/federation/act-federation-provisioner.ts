@@ -29,6 +29,7 @@ enum ActVerb
     Run = 'run',
     RegisterLoginClient = 'register-login-client',
     DeregisterLoginClient = 'deregister-login-client',
+    ResetOwnerPassword = 'reset-owner-password',
     DeregisterBroker = 'deregister-broker',
     Seed = 'seed',
     Teardown = 'teardown',
@@ -84,8 +85,7 @@ export class ActFederationProvisioner implements FederationProvisioner
 
         const createdBody = await this.CreateTenant(tenant, ownerEmail, log);
         const owner = ActFederationProvisioner.Fields(createdBody['owner']);
-        let ownerPassword = ActFederationProvisioner.OptionalText(owner['password']);
-        const recordedOwnerEmail = ActFederationProvisioner.OptionalText(createdBody['ownerEmail'])
+        let recordedOwnerEmail = ActFederationProvisioner.OptionalText(createdBody['ownerEmail'])
             ?? ActFederationProvisioner.OptionalText(owner['email'])
             ?? ownerEmail;
 
@@ -95,12 +95,7 @@ export class ActFederationProvisioner implements FederationProvisioner
         }
         else
         {
-            const secrets = await this.RunProvision(tenant, config.ProvisionHive, log);
-            ownerPassword ??= ActFederationProvisioner.OptionalText(secrets['ownerPassword']);
-        }
-        if (ownerPassword === undefined)
-        {
-            throw new FederationProvisionError('no break-glass owner password was returned by tenant create or provision run; assertion C cannot run');
+            await this.RunProvision(tenant, config.ProvisionHive, log);
         }
 
         const clientId = `e2e-fedlogin-${runId}`;
@@ -112,6 +107,15 @@ export class ActFederationProvisioner implements FederationProvisioner
         const redirects = client['redirectUris'];
         const registeredRedirect = ActFederationProvisioner.Require(Array.isArray(redirects) ? redirects[0] : undefined, 'register-login-client redirectUris');
         log.Info('login client registered', { testTenant: tenant, clientId });
+
+        // The in-hive realm seeds the break-glass Owner but reveals no password at tenant create, so assertion C's owner
+        // password is obtained authoritatively here, from the governed owner-password reset against the tenant's own hive
+        // realm (the same per-call IdP target the login-client register used). It resets only the tenant's recorded Owner.
+        const resetBody = ActFederationProvisioner.Fields(
+            (await this.invoker.Invoke(ActArea.TenantRealm, ActVerb.ResetOwnerPassword, { id: tenant }, { ...idp })).Body);
+        const ownerPassword = ActFederationProvisioner.Require(resetBody['ownerPassword'], 'reset-owner-password ownerPassword');
+        recordedOwnerEmail = ActFederationProvisioner.OptionalText(resetBody['ownerEmail']) ?? recordedOwnerEmail;
+        log.Info('owner password reset', { testTenant: tenant });
 
         // The operator is seeded via the same autonomous, tenant-keyed seed-principal, with operator:true so the control
         // plane mints its id AND adds it to THIS tenant's own per-tenant admin group (server-derived; the plan's

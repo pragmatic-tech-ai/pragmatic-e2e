@@ -12,7 +12,7 @@ import { ActExecuted, ActInvocationError, ActInvoker, ProcessActInvoker } from '
 import { FederationConfigError, FederationEnvVar, FederationRunConfig } from '../federation-run-config.js';
 
 const Tenant = 'e2e-fedlogin';
-const Secrets = ['admin-token-S', 'ca-pem-S', 'client-secret-S', 'owner-pw-S', 'operator-pw-S', 'plain-pw-S'];
+const Secrets = ['admin-token-S', 'ca-pem-S', 'client-secret-S', 'owner-pw-S', 'owner-reset-S', 'operator-pw-S', 'plain-pw-S'];
 
 interface Call
 {
@@ -29,6 +29,7 @@ class FakeInvoker implements ActInvoker
         ['tenant create', { id: Tenant, ownerEmail: 'owner@x', owner: { email: 'owner@x', password: 'owner-pw-S' } }],
         ['provision run', { secrets: { ownerPassword: 'owner-pw-provision' } }],
         ['tenant-realm register-login-client', { clientId: 'e2e-fedlogin-run-1', redirectUris: ['https://cb.test/callback'], secret: 'client-secret-S' }],
+        ['tenant-realm reset-owner-password', { ownerEmail: 'owner@x', ownerPassword: 'owner-reset-S' }],
     ]);
     // Both the operator and the plain principal go through seed-principal; the control plane mints the id and, for
     // operator:true, also returns the per-tenant group it added them to.
@@ -124,9 +125,16 @@ describe('ActFederationProvisioner', () =>
         assert.deepEqual(invoker.Keys(), [
             'tenant create',
             'tenant-realm register-login-client',
+            'tenant-realm reset-owner-password',
             'org-operators seed-principal',
             'org-operators seed-principal',
         ]);
+        const reset = invoker.Call('tenant-realm reset-owner-password');
+        assert.deepEqual(reset.Params, { id: Tenant });
+        assert.deepEqual(reset.Body, {
+            idpTarget: { adminUrl: 'https://hive-idp.test/_admin', publicIssuerBase: 'https://hive-idp.test' },
+            idpTargetCredential: { adminToken: 'admin-token-S', ca: 'ca-pem-S' },
+        });
         assert.deepEqual(invoker.Call('tenant create').Body, {
             id: Tenant,
             displayName: `E2E federated login ${Tenant}`,
@@ -170,18 +178,25 @@ describe('ActFederationProvisioner', () =>
             GroupMappedRealms: [Tenant],
             Operator: { Email: 'op-run-1@e2e.pragmatic-tech.ai', Password: 'operator-pw-S' },
             PlainPrincipal: { Email: 'plain-run-1@e2e.pragmatic-tech.ai', Password: 'plain-pw-S' },
-            BreakGlassOwner: { Email: 'owner@x', Password: 'owner-pw-S' },
+            BreakGlassOwner: { Email: 'owner@x', Password: 'owner-reset-S' },
         });
     });
 
-    it('throws when no owner password is returned, and teardown still removes the tenant', async () =>
+    it('throws when the owner-password reset returns no password, and teardown still removes what was created', async () =>
     {
         const invoker = new FakeInvoker();
-        invoker.Bodies.set('tenant create', { id: Tenant, owner: { email: 'owner@x' } });
+        invoker.Bodies.delete('tenant-realm reset-owner-password');
         const subject = provisioner(invoker);
-        await assert.rejects(subject.Provision(target(), 'run-1', logger().Log), /owner password/);
+        await assert.rejects(subject.Provision(target(), 'run-1', logger().Log), /ownerPassword/);
         await subject.Teardown(logger().Log);
-        assert.deepEqual(invoker.Keys(), ['tenant create', 'tenant deregister-broker', 'tenant delete']);
+        assert.deepEqual(invoker.Keys(), [
+            'tenant create',
+            'tenant-realm register-login-client',
+            'tenant-realm reset-owner-password',
+            'tenant-realm deregister-login-client',
+            'tenant deregister-broker',
+            'tenant delete',
+        ]);
     });
 
     it('runs provision only with explicit hive coordinates, and deletes that hive before the tenant', async () =>
@@ -190,7 +205,7 @@ describe('ActFederationProvisioner', () =>
         invoker.Bodies.set('tenant create', { id: Tenant, owner: { email: 'owner@x' } });
         const subject = provisioner(invoker, HiveEnv);
         const plan = await subject.Provision(target(), 'run-1', logger().Log);
-        assert.equal(plan.BreakGlassOwner.Password, 'owner-pw-provision');
+        assert.equal(plan.BreakGlassOwner.Password, 'owner-reset-S');
         assert.deepEqual(invoker.Call('provision run').Body, {
             client: { id: 'pragmatic', existing: true },
             tenant: { id: Tenant, existing: true },
