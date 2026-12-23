@@ -1,0 +1,22 @@
+{
+  "allowedTargetTenants": ["e2e-fedlogin"],
+  "staffTenants": ["pragmatic-001"],
+  "profiles": [
+    {
+      "name": "e2e",
+      "tenant": "e2e-fedlogin",
+      "environment": "dev",
+      "graphWs": "wss://e2e-fedlogin.hives.pragmatic-tech.ai/ws",
+      "consoleApi": "https://e2e-fedlogin.hives.pragmatic-tech.ai/api",
+      "secrets": {}
+    },
+    {
+      "name": "staff-guard-fixture",
+      "tenant": "pragmatic-001",
+      "environment": "prod",
+      "graphWs": "wss://pragmatic-001-mbtn.hives.pragmatic-tech.ai/ws",
+      "consoleApi": "https://pragmatic-001-mbtn.hives.pragmatic-tech.ai/api",
+      "secrets": {}
+    }
+  ]
+}
