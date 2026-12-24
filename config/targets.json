@@ -1,5 +1,5 @@
 {
-  "allowedTargetTenants": ["e2e-fedlogin"],
+  "allowedTargetTenants": ["e2e-fedlogin", "journey-1-e2e"],
   "staffTenants": ["pragmatic-001"],
   "profiles": [
     {
@@ -8,6 +8,14 @@
       "environment": "dev",
       "graphWs": "wss://e2e-fedlogin.hives.pragmatic-tech.ai/ws",
       "consoleApi": "https://e2e-fedlogin.hives.pragmatic-tech.ai/api",
+      "secrets": {}
+    },
+    {
+      "name": "journey-1",
+      "tenant": "journey-1-e2e",
+      "environment": "dev",
+      "graphWs": "wss://journey-1-e2e.hives.pragmatic-tech.ai/ws",
+      "consoleApi": "https://journey-1-e2e.hives.pragmatic-tech.ai/api",
       "secrets": {}
     },
     {
