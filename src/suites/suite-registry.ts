@@ -2,6 +2,7 @@ import { TestSuite } from '../runner/test-case.js';
 import { RunContext } from '../runs/run-context.js';
 import { SelfTestSuite } from './self-test-suite.js';
 import { FederatedLoginSuite } from './federated-login-suite.js';
+import { GraphDataSuite } from './graph-data-suite.js';
 
 /** A registered suite: its identity and a factory that builds it from the run context. */
 export interface SuiteDescriptor
@@ -31,6 +32,7 @@ export class SuiteRegistry
         return [
             { Name: SelfTestSuite.SuiteName, RequiresTarget: false, Create: () => new SelfTestSuite() },
             { Name: FederatedLoginSuite.SuiteName, RequiresTarget: true, Create: (context) => FederatedLoginSuite.Create(context) },
+            { Name: GraphDataSuite.SuiteName, RequiresTarget: true, Create: (context) => GraphDataSuite.Create(context) },
         ];
     }
 }
