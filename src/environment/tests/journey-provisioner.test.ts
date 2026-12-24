@@ -71,7 +71,7 @@ const profile: TargetProfile = {
 const config: JourneyRunConfig = {
     Console: 'console',
     ClientId: 'journey-client',
-    TenantIdpPublicIssuerBase: 'https://idp.test',
+    TenantIdpPublicIssuerBase: 'https://journey-1-e2e-idp.hives.test',
     EmailDomain: 'test',
     TimeoutSeconds: 300,
 };
@@ -111,6 +111,8 @@ describe('ActJourneyProvisioner', () =>
         assert.equal(plan.Owner.Email, 'owner@journey-1-e2e.test');
         assert.equal(plan.Owner.Password, 'owner-pw');
         assert.equal(plan.TenantRealm.Realm, 'journey-1-e2e');
+        // The tenant IdP host is placement-assigned too: issuer base is rebuilt as <servingLabel>-idp.<zone>.
+        assert.equal(plan.TenantRealm.IssuerBase, 'https://journey-1-e2e-ab34-idp.hives.test');
     });
 
     it('deletes the tenant with cascade on teardown, and only what it created', async () =>

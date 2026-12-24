@@ -59,7 +59,11 @@ export interface JourneyRunConfig
     Console: string;
     /** The ledger client the disposable tenant is owned by. */
     ClientId: string;
-    /** The tenant's public realm issuer base (for the owner login). */
+    /**
+     * The tenant realm's public issuer-base TEMPLATE (for the owner login). The tenant IdP is served at a
+     * placement-assigned host, so Provision keeps only this template's scheme, path and zone (its host minus the
+     * first DNS label) and rebuilds the host as `<servingLabel>-idp.<zone>` from the placement serving label.
+     */
     TenantIdpPublicIssuerBase: string;
     /** The owner email domain for the disposable tenant. */
     EmailDomain: string;
@@ -115,6 +119,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
     private static readonly SolutionIdPrefix = 'journey-solution-';
     private static readonly EnvironmentPrefix = 'journey1-';
     private static readonly EnvironmentQueryKey = 'environment';
+    private static readonly IdpLabelSuffix = '-idp';
     private readonly created: Created = {};
 
     public constructor(
@@ -181,6 +186,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const placed = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.Placement, Verb.Request, { id: tenant }, undefined)).Body);
         const servingLabel = ActJourneyProvisioner.Require(placed['label'], 'placement request label');
         const graphWsUrl = ActJourneyProvisioner.GraphWsUrl(target.GraphWs, servingLabel, environment);
+        const issuerBase = ActJourneyProvisioner.IssuerBaseFor(this.config.TenantIdpPublicIssuerBase, servingLabel);
         log.Info('journey placement resolved', { tenant, servingLabel });
 
         return {
@@ -189,7 +195,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
             GraphName: ActJourneyProvisioner.GraphName,
             SolutionId: ActJourneyProvisioner.SolutionIdPrefix + runId,
             GraphWsUrl: graphWsUrl,
-            TenantRealm: { IssuerBase: this.config.TenantIdpPublicIssuerBase, Realm: tenant },
+            TenantRealm: { IssuerBase: issuerBase, Realm: tenant },
             LoginClient: { ClientId: clientId, ClientSecret: clientSecret, RedirectUri: redirectUri },
             Owner: { Email: recordedOwnerEmail, Password: ownerPassword },
         };
@@ -236,6 +242,22 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         url.hostname = labels.join('.');
         url.searchParams.set(ActJourneyProvisioner.EnvironmentQueryKey, environment);
         return url.toString();
+    }
+
+    /**
+     * Builds the tenant realm's public issuer base from the configured template the same way as {@link GraphWsUrl}:
+     * the tenant IdP is served at a placement-assigned host `<servingLabel>-idp.<zone>`, where the zone is the
+     * template host minus its first DNS label. Scheme and any path are kept; no trailing slash (the login client
+     * appends `/realms/<realm>`). e.g. https://journey-1-e2e-idp.hives… + label journey-1-e2e-ab34 →
+     * https://journey-1-e2e-ab34-idp.hives…
+     */
+    private static IssuerBaseFor(template: string, servingLabel: string): string
+    {
+        const url = new URL(template);
+        const zone = url.hostname.split('.').slice(1).join('.');
+        const host = zone === '' ? `${servingLabel}${ActJourneyProvisioner.IdpLabelSuffix}` : `${servingLabel}${ActJourneyProvisioner.IdpLabelSuffix}.${zone}`;
+        const path = url.pathname === '/' ? '' : url.pathname.replace(/\/$/, '');
+        return `${url.protocol}//${host}${path}`;
     }
 
     private static Fields(body: unknown): Record<string, unknown>
