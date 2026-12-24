@@ -14,7 +14,7 @@ export interface SeedPackage
 
 /**
  * Seeds a graph and reads it back over the environment's live Cypher plane — the SAME data source the Plexus graph
- * viewer reads (the shared graph-connection layer, no Plexus internals, no Electron). The journey-1 suite seeds through
+ * viewer reads (the shared graph-connection layer, no Plexus internals, no Electron). The autonomous e2e journey suite seeds through
  * `graph/contribute` and asserts `MATCH (n)` returns the seeded nodes, exactly as the design (2026-12-15 §Journey 1)
  * specifies.
  */

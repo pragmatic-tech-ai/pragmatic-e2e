@@ -1,6 +1,6 @@
-# journey-1 graph seed fixture
+# autonomous e2e journey graph seed fixture
 
-`journey-seed.json` is the committed seed the journey-1 suite (`GraphDataSuite`)
+`journey-seed.json` is the committed seed the autonomous e2e journey suite (`GraphDataSuite`)
 contributes into its disposable graph, then reads back to assert ≥1 node
 materialises over the live Cypher plane (the functional confirmation that the
 hosted `pragmatic-env-server` composes contributed packages into the read graph).
@@ -31,7 +31,7 @@ const out = compilePackage([], [{ uri: 'seed.todl', text: '<journey-seed.todl>' 
 const seed = [{ id: 'seed', version: '1.0.0', modelJson: JSON.stringify(out.package.document) }]
 ```
 
-## Running journey-1 with it (on the Linux/WSL e2e runner)
+## Running the autonomous e2e journey with it (on the Linux/WSL e2e runner)
 
 `ActJourneyProvisioner` shells out to the `pragmatic-act` CLI (POSIX), so the run
 executes on the runner, not a Windows dev box. Point the suite at this fixture and
@@ -44,7 +44,7 @@ PRAGMATIC_E2E_JOURNEY_EMAIL_DOMAIN=hives.pragmatic-tech.ai
 PRAGMATIC_E2E_JOURNEY_PUBLIC_ISSUER_BASE=https://journey-1-e2e-idp.hives.pragmatic-tech.ai
 PRAGMATIC_E2E_JOURNEY_SEED_FILE=src/graph/fixtures/journey-seed.json
 
-e2e run journey-1 --target journey-1
+e2e run autonomous-e2e-journey --target autonomous-e2e-journey
 ```
 
 The `graphWs` / issuer hosts are derived at run time from the tenant's placement
