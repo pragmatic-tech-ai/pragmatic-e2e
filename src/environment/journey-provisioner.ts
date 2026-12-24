@@ -153,12 +153,15 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
     public async Provision(target: ResolvedTarget, runId: string, log: RunLogger): Promise<JourneyPlan>
     {
         const tenant = target.Tenant;
-        const ownerEmail = `owner@${tenant}.${this.config.EmailDomain}`;
+        // The tenant record's ownerEmail is a pre-placement placeholder (owner@<tenant>.<domain>) that does NOT
+        // authenticate; the realm Owner is seeded at the placement-assigned console/serving host. Pass the placeholder
+        // at create (the host is unknown pre-placement); the LOGIN email is derived from the serving label below.
+        const placeholderOwnerEmail = `owner@${tenant}.${this.config.EmailDomain}`;
         await this.invoker.Invoke(Area.Tenant, Verb.Create, {}, {
             id: tenant,
             displayName: `journey-1 ${runId}`,
             clientId: this.config.ClientId,
-            ownerEmail,
+            ownerEmail: placeholderOwnerEmail,
             tags: ActJourneyProvisioner.Tags,
         });
         this.created.TenantId = tenant;
@@ -167,6 +170,19 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const environment = ActJourneyProvisioner.EnvironmentPrefix + runId;
         await this.environments.Create(tenant, environment, log, EnvironmentPurpose.Development);
         await this.graphs.Create(tenant, environment, ActJourneyProvisioner.GraphName, `journey-1 graph ${runId}`, log);
+
+        // A disposable tenant's hive host is placement-assigned (<tenant>-<suffix>), so the static profile host is dead
+        // (NXDOMAIN). Ask placement for the live serving label — idempotent for an already-placed tenant — and derive
+        // the WebSocket host, the IdP issuer and the owner login host from it, keeping the profile host only as the
+        // scheme/zone/path template.
+        const placed = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.Placement, Verb.Request, { id: tenant }, undefined)).Body);
+        const servingLabel = ActJourneyProvisioner.Require(placed['label'], 'placement request label');
+        const graphWsUrl = ActJourneyProvisioner.GraphWsUrl(target.GraphWs, servingLabel, environment);
+        const issuerBase = ActJourneyProvisioner.IssuerBaseFor(this.config.TenantIdpPublicIssuerBase, servingLabel);
+        // The realm Owner authenticates at the console/serving host (owner@<servingLabel>.<domain>), not the tenant-id
+        // placeholder; that divergence (padmin #58c serving label) is what broke a tenant-id login.
+        const servingOwnerEmail = `owner@${servingLabel}.${this.config.EmailDomain}`;
+        log.Info('journey placement resolved', { tenant, servingLabel });
 
         const registered = ActJourneyProvisioner.Fields(
             (await this.invoker.Invoke(Area.TenantRealm, Verb.RegisterLoginClient, { id: tenant }, {})).Body);
@@ -177,17 +193,10 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
 
         const reset = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.TenantRealm, Verb.ResetOwnerPassword, { id: tenant }, {})).Body);
         const ownerPassword = ActJourneyProvisioner.Require(reset['ownerPassword'], 'reset-owner-password ownerPassword');
-        const recordedOwnerEmail = ActJourneyProvisioner.OptionalText(reset['ownerEmail']) ?? ownerEmail;
+        // Prefer the authoritative owner email the reset action reports; fall back to the serving-host form, never the
+        // non-authenticating tenant-id placeholder.
+        const recordedOwnerEmail = ActJourneyProvisioner.OptionalText(reset['ownerEmail']) ?? servingOwnerEmail;
         log.Info('journey login client + owner ready', { tenant, environment });
-
-        // A disposable tenant's hive host is placement-assigned (<tenant>-<suffix>), so the static profile host is dead
-        // (NXDOMAIN). Ask placement for the live serving label — idempotent for an already-placed tenant — and derive
-        // the WebSocket host from it, keeping the profile host only as the scheme/zone/path template.
-        const placed = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.Placement, Verb.Request, { id: tenant }, undefined)).Body);
-        const servingLabel = ActJourneyProvisioner.Require(placed['label'], 'placement request label');
-        const graphWsUrl = ActJourneyProvisioner.GraphWsUrl(target.GraphWs, servingLabel, environment);
-        const issuerBase = ActJourneyProvisioner.IssuerBaseFor(this.config.TenantIdpPublicIssuerBase, servingLabel);
-        log.Info('journey placement resolved', { tenant, servingLabel });
 
         return {
             Tenant: tenant,

@@ -108,11 +108,35 @@ describe('ActJourneyProvisioner', () =>
         assert.equal(plan.GraphName, 'journey-graph');
         assert.equal(plan.GraphWsUrl, 'wss://journey-1-e2e-ab34.hives.test/ws?environment=journey1-run-j1');
         assert.deepEqual(plan.LoginClient, { ClientId: 'login-client', ClientSecret: 'sek', RedirectUri: 'https://cb.test/callback' });
-        assert.equal(plan.Owner.Email, 'owner@journey-1-e2e.test');
+        // The Owner authenticates at the placement-assigned serving host, not the tenant-id placeholder: with no
+        // ownerEmail in the reset response, the login email falls back to owner@<servingLabel>.<domain>.
+        assert.equal(plan.Owner.Email, 'owner@journey-1-e2e-ab34.test');
         assert.equal(plan.Owner.Password, 'owner-pw');
         assert.equal(plan.TenantRealm.Realm, 'journey-1-e2e');
         // The tenant IdP host is placement-assigned too: issuer base is rebuilt as <servingLabel>-idp.<zone>.
         assert.equal(plan.TenantRealm.IssuerBase, 'https://journey-1-e2e-ab34-idp.hives.test');
+    });
+
+    it('prefers the owner email reported by reset-owner-password over the serving-host fallback', async () =>
+    {
+        class WithOwnerEmail extends FakeInvoker
+        {
+            public override async Invoke(area: string, verb: string, params: Record<string, string>, body: unknown): Promise<ActExecuted>
+            {
+                const executed = await super.Invoke(area, verb, params, body);
+                if (area === 'tenant-realm' && verb === 'reset-owner-password')
+                {
+                    return { Status: 200, Body: { ownerPassword: 'owner-pw', ownerEmail: 'owner@authoritative.example' } };
+                }
+                return executed;
+            }
+        }
+        const invoker = new WithOwnerEmail();
+        const provisioner = new ActJourneyProvisioner(invoker, config);
+
+        const plan = await provisioner.Provision(new ResolvedTarget(profile, {}), 'run-j1', logger());
+
+        assert.equal(plan.Owner.Email, 'owner@authoritative.example');
     });
 
     it('deletes the tenant with cascade on teardown, and only what it created', async () =>
