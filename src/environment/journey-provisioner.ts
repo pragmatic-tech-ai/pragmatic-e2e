@@ -80,6 +80,7 @@ enum Area
     Tenant = 'tenant',
     Hive = 'hive',
     TenantRealm = 'tenant-realm',
+    Placement = 'placement',
 }
 
 enum Verb
@@ -88,6 +89,7 @@ enum Verb
     Delete = 'delete',
     RegisterLoginClient = 'register-login-client',
     ResetOwnerPassword = 'reset-owner-password',
+    Request = 'request',
 }
 
 /** What Provision created so far, so Teardown undoes exactly that (tenant delete cascades its env, graph and hive). */
@@ -112,6 +114,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
     private static readonly GraphName = 'journey-graph';
     private static readonly SolutionIdPrefix = 'journey-solution-';
     private static readonly EnvironmentPrefix = 'journey1-';
+    private static readonly EnvironmentQueryKey = 'environment';
     private readonly created: Created = {};
 
     public constructor(
@@ -172,12 +175,20 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const recordedOwnerEmail = ActJourneyProvisioner.OptionalText(reset['ownerEmail']) ?? ownerEmail;
         log.Info('journey login client + owner ready', { tenant, environment });
 
+        // A disposable tenant's hive host is placement-assigned (<tenant>-<suffix>), so the static profile host is dead
+        // (NXDOMAIN). Ask placement for the live serving label — idempotent for an already-placed tenant — and derive
+        // the WebSocket host from it, keeping the profile host only as the scheme/zone/path template.
+        const placed = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.Placement, Verb.Request, { id: tenant }, undefined)).Body);
+        const servingLabel = ActJourneyProvisioner.Require(placed['label'], 'placement request label');
+        const graphWsUrl = ActJourneyProvisioner.GraphWsUrl(target.GraphWs, servingLabel, environment);
+        log.Info('journey placement resolved', { tenant, servingLabel });
+
         return {
             Tenant: tenant,
             Environment: environment,
             GraphName: ActJourneyProvisioner.GraphName,
             SolutionId: ActJourneyProvisioner.SolutionIdPrefix + runId,
-            GraphWsUrl: `${target.GraphWs}?environment=${encodeURIComponent(environment)}`,
+            GraphWsUrl: graphWsUrl,
             TenantRealm: { IssuerBase: this.config.TenantIdpPublicIssuerBase, Realm: tenant },
             LoginClient: { ClientId: clientId, ClientSecret: clientSecret, RedirectUri: redirectUri },
             Owner: { Email: recordedOwnerEmail, Password: ownerPassword },
@@ -210,6 +221,21 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
             throw new JourneyProvisionError(`journey-1 run config is missing ${key}`);
         }
         return value;
+    }
+
+    /**
+     * Builds the environment's WebSocket URL from the profile host as a template: it swaps the first DNS label for the
+     * placement serving label (the live hive host) and keeps the scheme, the rest of the zone and the path, then sets
+     * the environment query. e.g. wss://journey-1-e2e.hives…/ws + label journey-1-e2e-ab34 → wss://journey-1-e2e-ab34.hives…/ws?environment=…
+     */
+    private static GraphWsUrl(template: string, servingLabel: string, environment: string): string
+    {
+        const url = new URL(template);
+        const labels = url.hostname.split('.');
+        labels[0] = servingLabel;
+        url.hostname = labels.join('.');
+        url.searchParams.set(ActJourneyProvisioner.EnvironmentQueryKey, environment);
+        return url.toString();
     }
 
     private static Fields(body: unknown): Record<string, unknown>

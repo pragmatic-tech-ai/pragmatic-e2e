@@ -51,6 +51,10 @@ class FakeInvoker implements ActInvoker
         {
             return { ownerPassword: 'owner-pw' };
         }
+        if (area === 'placement' && verb === 'request')
+        {
+            return { id: 'plc-1', tenantId: 'journey-1-e2e', clientId: 'journey-client', state: 'placed', label: 'journey-1-e2e-ab34' };
+        }
         return {};
     }
 }
@@ -97,11 +101,12 @@ describe('ActJourneyProvisioner', () =>
         assert.ok(invoker.callOf('environment', 'create'));
         assert.ok(invoker.callOf('graphs', 'create'));
         assert.equal(invoker.callOf('tenant-realm', 'register-login-client')?.params['id'], 'journey-1-e2e');
+        assert.equal(invoker.callOf('placement', 'request')?.params['id'], 'journey-1-e2e');
 
         assert.equal(plan.Tenant, 'journey-1-e2e');
         assert.equal(plan.Environment, 'journey1-run-j1');
         assert.equal(plan.GraphName, 'journey-graph');
-        assert.equal(plan.GraphWsUrl, 'wss://journey-1-e2e.hives.test/ws?environment=journey1-run-j1');
+        assert.equal(plan.GraphWsUrl, 'wss://journey-1-e2e-ab34.hives.test/ws?environment=journey1-run-j1');
         assert.deepEqual(plan.LoginClient, { ClientId: 'login-client', ClientSecret: 'sek', RedirectUri: 'https://cb.test/callback' });
         assert.equal(plan.Owner.Email, 'owner@journey-1-e2e.test');
         assert.equal(plan.Owner.Password, 'owner-pw');
