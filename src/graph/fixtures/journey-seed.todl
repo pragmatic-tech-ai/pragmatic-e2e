@@ -1,0 +1,1 @@
+namespace seed { concept Thing { } model Seed : seed { Thing t1 {} } }

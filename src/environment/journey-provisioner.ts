@@ -59,7 +59,11 @@ export interface JourneyRunConfig
     Console: string;
     /** The ledger client the disposable tenant is owned by. */
     ClientId: string;
-    /** The tenant's public realm issuer base (for the owner login). */
+    /**
+     * The tenant realm's public issuer-base TEMPLATE (for the owner login). The tenant IdP is served at a
+     * placement-assigned host, so Provision keeps only this template's scheme, path and zone (its host minus the
+     * first DNS label) and rebuilds the host as `<servingLabel>-idp.<zone>` from the placement serving label.
+     */
     TenantIdpPublicIssuerBase: string;
     /** The owner email domain for the disposable tenant. */
     EmailDomain: string;
@@ -80,6 +84,7 @@ enum Area
     Tenant = 'tenant',
     Hive = 'hive',
     TenantRealm = 'tenant-realm',
+    Placement = 'placement',
 }
 
 enum Verb
@@ -88,6 +93,7 @@ enum Verb
     Delete = 'delete',
     RegisterLoginClient = 'register-login-client',
     ResetOwnerPassword = 'reset-owner-password',
+    Request = 'request',
 }
 
 /** What Provision created so far, so Teardown undoes exactly that (tenant delete cascades its env, graph and hive). */
@@ -112,6 +118,8 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
     private static readonly GraphName = 'journey-graph';
     private static readonly SolutionIdPrefix = 'journey-solution-';
     private static readonly EnvironmentPrefix = 'journey1-';
+    private static readonly EnvironmentQueryKey = 'environment';
+    private static readonly IdpLabelSuffix = '-idp';
     private readonly created: Created = {};
 
     public constructor(
@@ -145,12 +153,15 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
     public async Provision(target: ResolvedTarget, runId: string, log: RunLogger): Promise<JourneyPlan>
     {
         const tenant = target.Tenant;
-        const ownerEmail = `owner@${tenant}.${this.config.EmailDomain}`;
+        // The tenant record's ownerEmail is a pre-placement placeholder (owner@<tenant>.<domain>) that does NOT
+        // authenticate; the realm Owner is seeded at the placement-assigned console/serving host. Pass the placeholder
+        // at create (the host is unknown pre-placement); the LOGIN email is derived from the serving label below.
+        const placeholderOwnerEmail = `owner@${tenant}.${this.config.EmailDomain}`;
         await this.invoker.Invoke(Area.Tenant, Verb.Create, {}, {
             id: tenant,
             displayName: `journey-1 ${runId}`,
             clientId: this.config.ClientId,
-            ownerEmail,
+            ownerEmail: placeholderOwnerEmail,
             tags: ActJourneyProvisioner.Tags,
         });
         this.created.TenantId = tenant;
@@ -159,6 +170,19 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const environment = ActJourneyProvisioner.EnvironmentPrefix + runId;
         await this.environments.Create(tenant, environment, log, EnvironmentPurpose.Development);
         await this.graphs.Create(tenant, environment, ActJourneyProvisioner.GraphName, `journey-1 graph ${runId}`, log);
+
+        // A disposable tenant's hive host is placement-assigned (<tenant>-<suffix>), so the static profile host is dead
+        // (NXDOMAIN). Ask placement for the live serving label — idempotent for an already-placed tenant — and derive
+        // the WebSocket host, the IdP issuer and the owner login host from it, keeping the profile host only as the
+        // scheme/zone/path template.
+        const placed = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.Placement, Verb.Request, { id: tenant }, undefined)).Body);
+        const servingLabel = ActJourneyProvisioner.Require(placed['label'], 'placement request label');
+        const graphWsUrl = ActJourneyProvisioner.GraphWsUrl(target.GraphWs, servingLabel, environment);
+        const issuerBase = ActJourneyProvisioner.IssuerBaseFor(this.config.TenantIdpPublicIssuerBase, servingLabel);
+        // The realm Owner authenticates at the console/serving host (owner@<servingLabel>.<domain>), not the tenant-id
+        // placeholder; that divergence (padmin #58c serving label) is what broke a tenant-id login.
+        const servingOwnerEmail = `owner@${servingLabel}.${this.config.EmailDomain}`;
+        log.Info('journey placement resolved', { tenant, servingLabel });
 
         const registered = ActJourneyProvisioner.Fields(
             (await this.invoker.Invoke(Area.TenantRealm, Verb.RegisterLoginClient, { id: tenant }, {})).Body);
@@ -169,7 +193,9 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
 
         const reset = ActJourneyProvisioner.Fields((await this.invoker.Invoke(Area.TenantRealm, Verb.ResetOwnerPassword, { id: tenant }, {})).Body);
         const ownerPassword = ActJourneyProvisioner.Require(reset['ownerPassword'], 'reset-owner-password ownerPassword');
-        const recordedOwnerEmail = ActJourneyProvisioner.OptionalText(reset['ownerEmail']) ?? ownerEmail;
+        // Prefer the authoritative owner email the reset action reports; fall back to the serving-host form, never the
+        // non-authenticating tenant-id placeholder.
+        const recordedOwnerEmail = ActJourneyProvisioner.OptionalText(reset['ownerEmail']) ?? servingOwnerEmail;
         log.Info('journey login client + owner ready', { tenant, environment });
 
         return {
@@ -177,8 +203,8 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
             Environment: environment,
             GraphName: ActJourneyProvisioner.GraphName,
             SolutionId: ActJourneyProvisioner.SolutionIdPrefix + runId,
-            GraphWsUrl: `${target.GraphWs}?environment=${encodeURIComponent(environment)}`,
-            TenantRealm: { IssuerBase: this.config.TenantIdpPublicIssuerBase, Realm: tenant },
+            GraphWsUrl: graphWsUrl,
+            TenantRealm: { IssuerBase: issuerBase, Realm: tenant },
             LoginClient: { ClientId: clientId, ClientSecret: clientSecret, RedirectUri: redirectUri },
             Owner: { Email: recordedOwnerEmail, Password: ownerPassword },
         };
@@ -210,6 +236,37 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
             throw new JourneyProvisionError(`journey-1 run config is missing ${key}`);
         }
         return value;
+    }
+
+    /**
+     * Builds the environment's WebSocket URL from the profile host as a template: it swaps the first DNS label for the
+     * placement serving label (the live hive host) and keeps the scheme, the rest of the zone and the path, then sets
+     * the environment query. e.g. wss://journey-1-e2e.hives…/ws + label journey-1-e2e-ab34 → wss://journey-1-e2e-ab34.hives…/ws?environment=…
+     */
+    private static GraphWsUrl(template: string, servingLabel: string, environment: string): string
+    {
+        const url = new URL(template);
+        const labels = url.hostname.split('.');
+        labels[0] = servingLabel;
+        url.hostname = labels.join('.');
+        url.searchParams.set(ActJourneyProvisioner.EnvironmentQueryKey, environment);
+        return url.toString();
+    }
+
+    /**
+     * Builds the tenant realm's public issuer base from the configured template the same way as {@link GraphWsUrl}:
+     * the tenant IdP is served at a placement-assigned host `<servingLabel>-idp.<zone>`, where the zone is the
+     * template host minus its first DNS label. Scheme and any path are kept; no trailing slash (the login client
+     * appends `/realms/<realm>`). e.g. https://journey-1-e2e-idp.hives… + label journey-1-e2e-ab34 →
+     * https://journey-1-e2e-ab34-idp.hives…
+     */
+    private static IssuerBaseFor(template: string, servingLabel: string): string
+    {
+        const url = new URL(template);
+        const zone = url.hostname.split('.').slice(1).join('.');
+        const host = zone === '' ? `${servingLabel}${ActJourneyProvisioner.IdpLabelSuffix}` : `${servingLabel}${ActJourneyProvisioner.IdpLabelSuffix}.${zone}`;
+        const path = url.pathname === '/' ? '' : url.pathname.replace(/\/$/, '');
+        return `${url.protocol}//${host}${path}`;
     }
 
     private static Fields(body: unknown): Record<string, unknown>
