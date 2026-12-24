@@ -19,7 +19,7 @@ export type GraphClientFactory = (wsUrl: string, bearerToken: string) => IGraphC
  */
 export class GraphDataSuite implements TestSuite
 {
-    public static readonly SuiteName = 'journey-1';
+    public static readonly SuiteName = 'autonomous-e2e-journey';
     private static readonly TestTimeout = 180_000;
 
     public readonly Name = GraphDataSuite.SuiteName;
@@ -87,7 +87,7 @@ export class GraphDataSuite implements TestSuite
         {
             throw new Error(`graph '${plan.GraphName}' read back ${nodes} nodes; expected the seeded data to materialise (>0)`);
         }
-        log.Info('journey 1 passed: published graph data is readable', { graph: plan.GraphName, nodes });
+        log.Info('autonomous e2e journey passed: published graph data is readable', { graph: plan.GraphName, nodes });
     }
 
     private Plan(): JourneyPlan

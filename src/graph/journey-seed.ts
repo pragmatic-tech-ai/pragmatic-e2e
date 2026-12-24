@@ -1,13 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { SeedPackage } from './graph-client.js';
 
-/** Raised when the journey-1 seed fixture is missing or malformed; surfaces as a suite-build refusal. */
+/** Raised when the autonomous e2e journey seed fixture is missing or malformed; surfaces as a suite-build refusal. */
 export class JourneySeedError extends Error
 {
 }
 
 /**
- * The compiled seed packages a journey-1 run contributes into its graph. These are compiled TODL packages (the
+ * The compiled seed packages a autonomous e2e journey run contributes into its graph. These are compiled TODL packages (the
  * output env-server composes into the live read graph), so they are supplied as a fixture FILE rather than built
  * in the harness (which carries no TODL compiler). The hive run points `PRAGMATIC_E2E_JOURNEY_SEED_FILE` at a
  * captured fixture; `FromEnv` reads and validates it.
@@ -22,7 +22,7 @@ export class JourneySeed
         const path = env[JourneySeed.SeedFileEnvVar]?.trim() ?? '';
         if (path === '')
         {
-            throw new JourneySeedError(`journey-1 seed fixture is not configured (set ${JourneySeed.SeedFileEnvVar})`);
+            throw new JourneySeedError(`autonomous e2e journey seed fixture is not configured (set ${JourneySeed.SeedFileEnvVar})`);
         }
         let text: string;
         try
@@ -31,7 +31,7 @@ export class JourneySeed
         }
         catch (error)
         {
-            throw new JourneySeedError(`journey-1 seed fixture ${path} is unreadable: ${error instanceof Error ? error.message : String(error)}`);
+            throw new JourneySeedError(`autonomous e2e journey seed fixture ${path} is unreadable: ${error instanceof Error ? error.message : String(error)}`);
         }
         return JourneySeed.Parse(text);
     }
@@ -46,11 +46,11 @@ export class JourneySeed
         }
         catch
         {
-            throw new JourneySeedError('journey-1 seed fixture is not valid JSON');
+            throw new JourneySeedError('autonomous e2e journey seed fixture is not valid JSON');
         }
         if (!Array.isArray(raw) || raw.length === 0)
         {
-            throw new JourneySeedError('journey-1 seed fixture must be a non-empty array of compiled packages');
+            throw new JourneySeedError('autonomous e2e journey seed fixture must be a non-empty array of compiled packages');
         }
         return raw.map((entry, index) => JourneySeed.PackageOf(entry, index));
     }
@@ -59,7 +59,7 @@ export class JourneySeed
     {
         if (typeof entry !== 'object' || entry === null)
         {
-            throw new JourneySeedError(`journey-1 seed package ${index} is not an object`);
+            throw new JourneySeedError(`autonomous e2e journey seed package ${index} is not an object`);
         }
         const record = entry as Record<string, unknown>;
         const id = record['id'];
@@ -67,7 +67,7 @@ export class JourneySeed
         const modelJson = record['modelJson'];
         if (typeof id !== 'string' || id === '' || typeof version !== 'string' || version === '' || typeof modelJson !== 'string' || modelJson === '')
         {
-            throw new JourneySeedError(`journey-1 seed package ${index} needs non-empty string id, version and modelJson`);
+            throw new JourneySeedError(`autonomous e2e journey seed package ${index} needs non-empty string id, version and modelJson`);
         }
         return { Id: id, Version: version, ModelJson: modelJson };
     }

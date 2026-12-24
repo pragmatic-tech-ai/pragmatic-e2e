@@ -14,7 +14,7 @@ import { IJourneyProvisioner, JourneyPlan, JourneyProvisionError } from '../../e
 const runId = 'run-j1';
 
 const profile: TargetProfile = {
-    name: 'journey-1',
+    name: 'autonomous-e2e-journey',
     tenant: 'journey-1-e2e',
     environment: 'dev',
     graphWs: 'wss://journey-1-e2e.hives.test/ws',

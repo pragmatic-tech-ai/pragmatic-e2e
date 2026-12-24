@@ -5,7 +5,7 @@ import { ResolvedTarget } from '../targets/resolved-target.js';
 import { RunLogger } from '../logging/run-logger.js';
 import { ClientCredentials, Credentials, RealmEndpoint } from '../identity/oidc-login-client.js';
 
-/** The disposable environment + graph a journey-1 run provisions, plus the local owner it seeds/reads the graph as. */
+/** The disposable environment + graph a autonomous e2e journey run provisions, plus the local owner it seeds/reads the graph as. */
 export interface JourneyPlan
 {
     Tenant: string;
@@ -21,25 +21,25 @@ export interface JourneyPlan
     Owner: Credentials;
 }
 
-/** Provisions and tears down the disposable tenant + environment + graph a journey-1 run needs. */
+/** Provisions and tears down the disposable tenant + environment + graph a autonomous e2e journey run needs. */
 export interface IJourneyProvisioner
 {
     Provision(target: ResolvedTarget, runId: string, log: RunLogger): Promise<JourneyPlan>;
     Teardown(log: RunLogger): Promise<void>;
 }
 
-/** Raised when a journey-1 provisioning action fails; the suite surfaces it as a Setup error (fail-closed). */
+/** Raised when a autonomous e2e journey provisioning action fails; the suite surfaces it as a Setup error (fail-closed). */
 export class JourneyProvisionError extends Error
 {
 }
 
 /**
- * Fail-closed default: a journey-1 run with no provisioning console configured refuses in Setup rather than acting on
+ * Fail-closed default: a autonomous e2e journey run with no provisioning console configured refuses in Setup rather than acting on
  * a real environment with an unconfigured plan. Mirrors `UnavailableFederationProvisioner`.
  */
 export class UnavailableJourneyProvisioner implements IJourneyProvisioner
 {
-    private static readonly Message = 'journey-1 provisioner is not configured (set PRAGMATIC_E2E_JOURNEY_CONSOLE)';
+    private static readonly Message = 'autonomous e2e journey provisioner is not configured (set PRAGMATIC_E2E_JOURNEY_CONSOLE)';
 
     public Provision(): Promise<JourneyPlan>
     {
@@ -52,7 +52,7 @@ export class UnavailableJourneyProvisioner implements IJourneyProvisioner
     }
 }
 
-/** The journey-1 run's live configuration — the parts that only the hive deployment can supply. */
+/** The autonomous e2e journey run's live configuration — the parts that only the hive deployment can supply. */
 export interface JourneyRunConfig
 {
     /** The pragmatic-act console the governed actions are invoked through. */
@@ -103,7 +103,7 @@ interface Created
 }
 
 /**
- * Drives the journey-1 provisioning through governed, tenant-keyed actions on a disposable (temporary + teardown)
+ * Drives the autonomous e2e journey provisioning through governed, tenant-keyed actions on a disposable (temporary + teardown)
  * tenant, so it runs fully autonomously. It creates the tenant, an environment and a graph, registers a login client
  * and resets the owner password (so the suite can sign in locally and seed/read the graph over the protocol plane),
  * and returns the plan. Teardown deletes the tenant, which cascades its environment, graph and hive.
@@ -159,7 +159,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const placeholderOwnerEmail = `owner@${tenant}.${this.config.EmailDomain}`;
         await this.invoker.Invoke(Area.Tenant, Verb.Create, {}, {
             id: tenant,
-            displayName: `journey-1 ${runId}`,
+            displayName: `autonomous e2e journey ${runId}`,
             clientId: this.config.ClientId,
             ownerEmail: placeholderOwnerEmail,
             tags: ActJourneyProvisioner.Tags,
@@ -169,7 +169,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
 
         const environment = ActJourneyProvisioner.EnvironmentPrefix + runId;
         await this.environments.Create(tenant, environment, log, EnvironmentPurpose.Development);
-        await this.graphs.Create(tenant, environment, ActJourneyProvisioner.GraphName, `journey-1 graph ${runId}`, log);
+        await this.graphs.Create(tenant, environment, ActJourneyProvisioner.GraphName, `autonomous e2e journey graph ${runId}`, log);
 
         // A disposable tenant's hive host is placement-assigned (<tenant>-<suffix>), so the static profile host is dead
         // (NXDOMAIN). Ask placement for the live serving label — idempotent for an already-placed tenant — and derive
@@ -233,7 +233,7 @@ export class ActJourneyProvisioner implements IJourneyProvisioner
         const value = env[key]?.trim() ?? '';
         if (value === '')
         {
-            throw new JourneyProvisionError(`journey-1 run config is missing ${key}`);
+            throw new JourneyProvisionError(`autonomous e2e journey run config is missing ${key}`);
         }
         return value;
     }
